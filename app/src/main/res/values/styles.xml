@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.BlockPanel" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/bg_canvas</item>
+        <item name="android:colorPrimary">@color/accent_green</item>
+        <item name="android:colorAccent">@color/accent_green</item>
+        <item name="android:statusBarColor">@color/bg_bar</item>
+        <item name="android:navigationBarColor">@color/bg_bar</item>
+    </style>
+    <color name="bg_canvas">#111418</color>
+    <color name="bg_bar">#161B22</color>
+    <color name="accent_green">#38A169</color>
+</resources>
