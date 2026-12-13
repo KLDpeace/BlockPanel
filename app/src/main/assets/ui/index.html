@@ -1,0 +1,330 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <title>BlockPanel</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app">
+    <!-- 顶部栏 -->
+    <header class="topbar">
+      <div class="top-left" id="btnOpenConfig" role="button" tabindex="0">
+        <span class="status-dot dot-off" id="topDot"></span>
+        <div class="top-title-wrap">
+          <div class="top-title" id="topProfileName">BlockPanel</div>
+          <div class="top-sub mono" id="topServerAddr">点击配置服务器</div>
+        </div>
+      </div>
+      <div class="top-right">
+        <span class="op-chip mono hidden" id="topOpBadge">OP 4</span>
+        <button type="button" class="icon-btn" id="btnConfigGear" aria-label="服务器配置">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- 主内容区 -->
+    <main class="pages">
+      <!-- 1. 概览 -->
+      <section class="page active" id="page-home">
+        <div class="hero-card">
+          <div class="hero-row">
+            <div>
+              <div class="hero-state" id="heroStateText">未连接</div>
+              <div class="hero-meta mono" id="heroMeta">配置服务器地址后点击连接</div>
+            </div>
+            <div class="hero-ping mono" id="heroPing">-- ms</div>
+          </div>
+
+          <div class="hero-motd hidden" id="heroMotd"></div>
+
+          <div class="stat-strip">
+            <div class="stat-cell">
+              <div class="stat-label">在线玩家</div>
+              <div class="stat-val mono"><span id="statOnline" class="c-green">0</span><span class="c-dim"> / </span><span id="statMax" class="c-dim">0</span></div>
+            </div>
+            <div class="stat-cell">
+              <div class="stat-label">当前账号</div>
+              <div class="stat-val mono" id="statUser">-</div>
+            </div>
+            <div class="stat-cell">
+              <div class="stat-label">模组 / 类型</div>
+              <div class="stat-val" id="statLoader">-</div>
+            </div>
+          </div>
+
+          <div class="hero-error hidden" id="heroError"></div>
+
+          <div class="hero-actions">
+            <button type="button" class="btn btn-primary flex-2" id="btnConnectToggle">连接服务器</button>
+            <button type="button" class="btn btn-ghost flex-1" id="btnQuickPing">Ping 探测</button>
+          </div>
+        </div>
+
+        <div class="section-block">
+          <div class="section-head">
+            <h3>常用控制</h3>
+            <button type="button" class="link-btn" id="btnMorePresets">全部预设</button>
+          </div>
+          <div class="quick-grid">
+            <button type="button" class="tile" data-cmd="/time set day"><span class="tile-title">设为白天</span><span class="tile-cmd mono">/time set day</span></button>
+            <button type="button" class="tile" data-cmd="/time set night"><span class="tile-title">设为夜晚</span><span class="tile-cmd mono">/time set night</span></button>
+            <button type="button" class="tile" data-cmd="/weather clear"><span class="tile-title">天气晴朗</span><span class="tile-cmd mono">/weather clear</span></button>
+            <button type="button" class="tile" data-cmd="/save-all"><span class="tile-title">保存世界</span><span class="tile-cmd mono">/save-all</span></button>
+            <button type="button" class="tile" data-cmd="/gamemode creative"><span class="tile-title">创造模式</span><span class="tile-cmd mono">/gamemode creative</span></button>
+            <button type="button" class="tile" data-cmd="/list"><span class="tile-title">查看列表</span><span class="tile-cmd mono">/list</span></button>
+          </div>
+        </div>
+
+        <div class="section-block">
+          <div class="section-head">
+            <h3>最近终端回执</h3>
+            <button type="button" class="link-btn" id="btnGoTerminal">打开终端</button>
+          </div>
+          <div class="mini-term mono" id="miniTerm">暂无终端输出</div>
+        </div>
+      </section>
+
+      <!-- 2. 终端 -->
+      <section class="page" id="page-terminal">
+        <div class="term-topbar">
+          <span class="term-info mono" id="termInfo">未连接</span>
+          <button type="button" class="btn btn-ghost btn-xs" id="btnTermClear">清屏</button>
+        </div>
+        <div class="term-well mono" id="termWell">
+          <div class="empty-tip">连接服务器后可在此执行任意命令或发送聊天，服务端返回的消息会带 [回执] 实时显示。</div>
+        </div>
+        <div class="term-chips">
+          <button type="button" class="chip mono" data-qcmd="/list">/list</button>
+          <button type="button" class="chip mono" data-qcmd="/tps">/tps</button>
+          <button type="button" class="chip mono" data-qcmd="/save-all">/save-all</button>
+          <button type="button" class="chip mono" data-qcmd="/gamemode creative">/gamemode creative</button>
+          <button type="button" class="chip mono" data-qcmd="/time set day">/time set day</button>
+          <button type="button" class="chip mono" data-qcmd="/tp @s ">/tp @s …</button>
+          <button type="button" class="chip mono" data-qcmd="/give @s ">/give @s …</button>
+          <button type="button" class="chip mono" data-qcmd="/op ">/op …</button>
+        </div>
+        <form class="term-input-bar" id="termForm">
+          <button type="button" class="hist-btn" id="btnHistUp" aria-label="上一条历史">↑</button>
+          <button type="button" class="hist-btn" id="btnHistDown" aria-label="下一条历史">↓</button>
+          <input type="text" id="termInput" class="mono" placeholder="输入 /命令 或聊天..." autocomplete="off" />
+          <button type="submit" class="btn btn-primary btn-sm" id="btnTermSend">执行</button>
+        </form>
+      </section>
+
+      <!-- 3. 预设 -->
+      <section class="page" id="page-presets">
+        <div class="section-block hidden" id="authmePresetBlock">
+          <div class="section-head"><h3>AuthMe 快捷验证</h3></div>
+          <div class="preset-grid cols-2">
+            <button type="button" class="preset-btn" id="btnAuthLogin">发送 /login</button>
+            <button type="button" class="preset-btn" id="btnAuthReg">发送 /register</button>
+          </div>
+        </div>
+
+        <div class="section-block">
+          <div class="section-head">
+            <h3>自定义快捷指令</h3>
+            <button type="button" class="btn btn-ghost btn-xs" id="btnAddCustomPreset">+ 添加</button>
+          </div>
+          <div class="preset-grid cols-2" id="customPresetGrid"></div>
+        </div>
+
+        <div class="section-block">
+          <div class="section-head"><h3>时间控制</h3></div>
+          <div class="preset-grid cols-2">
+            <button type="button" class="preset-btn" data-cmd="/time set day">清晨 (day)</button>
+            <button type="button" class="preset-btn" data-cmd="/time set noon">正午 (noon)</button>
+            <button type="button" class="preset-btn" data-cmd="/time set sunset">黄昏 (sunset)</button>
+            <button type="button" class="preset-btn" data-cmd="/time set midnight">午夜 (midnight)</button>
+            <button type="button" class="preset-btn" data-cmd="/gamerule doDaylightCycle false">锁定时间</button>
+            <button type="button" class="preset-btn" data-cmd="/gamerule doDaylightCycle true">恢复时间</button>
+          </div>
+        </div>
+
+        <div class="section-block">
+          <div class="section-head"><h3>天气控制</h3></div>
+          <div class="preset-grid cols-3">
+            <button type="button" class="preset-btn" data-cmd="/weather clear">晴天</button>
+            <button type="button" class="preset-btn" data-cmd="/weather rain">下雨</button>
+            <button type="button" class="preset-btn" data-cmd="/weather thunder">雷暴</button>
+          </div>
+        </div>
+
+        <div class="section-block">
+          <div class="section-head"><h3>自身游戏模式</h3></div>
+          <div class="preset-grid cols-2">
+            <button type="button" class="preset-btn" data-cmd="/gamemode creative">创造模式</button>
+            <button type="button" class="preset-btn" data-cmd="/gamemode survival">生存模式</button>
+            <button type="button" class="preset-btn" data-cmd="/gamemode spectator">旁观模式</button>
+            <button type="button" class="preset-btn" data-cmd="/gamemode adventure">冒险模式</button>
+          </div>
+        </div>
+
+        <div class="section-block">
+          <div class="section-head"><h3>难度与世界维护</h3></div>
+          <div class="preset-grid cols-2">
+            <button type="button" class="preset-btn" data-cmd="/difficulty peaceful">和平难度</button>
+            <button type="button" class="preset-btn" data-cmd="/difficulty normal">普通难度</button>
+            <button type="button" class="preset-btn" data-cmd="/difficulty hard">困难难度</button>
+            <button type="button" class="preset-btn" data-cmd="/save-all">立即保存世界</button>
+            <button type="button" class="preset-btn" data-cmd="/tps">查看 TPS</button>
+            <button type="button" class="preset-btn" data-cmd="/kill @e[type=item]">清理掉落物</button>
+            <button type="button" class="preset-btn" data-cmd="/whitelist on">开启白名单</button>
+            <button type="button" class="preset-btn" data-cmd="/whitelist off">关闭白名单</button>
+            <button type="button" class="preset-btn" data-cmd="/whitelist reload">重载白名单</button>
+            <button type="button" class="preset-btn" data-cmd="/gamerule keepInventory true">开启死亡不掉落</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. 在线玩家 -->
+      <section class="page" id="page-players">
+        <div class="players-toolbar">
+          <input type="text" id="playerSearch" placeholder="搜索玩家名..." autocomplete="off" />
+          <span class="players-count mono" id="playersCountText">0 / 0</span>
+        </div>
+        <div class="players-list" id="playersList">
+          <div class="empty-tip">连接服务器或执行 Ping 探测后将在此展示在线玩家，点击任意玩家可快捷执行 OP、传送、踢出等操作。</div>
+        </div>
+      </section>
+    </main>
+
+    <!-- 底部导航栏 -->
+    <nav class="tabbar" role="tablist">
+      <button type="button" class="tab-item active" data-page="home">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+        <span>概览</span>
+      </button>
+      <button type="button" class="tab-item" data-page="terminal">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+        <span>终端</span>
+      </button>
+      <button type="button" class="tab-item" data-page="presets">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+        <span>预设</span>
+      </button>
+      <button type="button" class="tab-item" data-page="players">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+        <span>玩家 <em class="tab-badge mono" id="tabPlayerBadge">0</em></span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- 弹窗 1：服务器配置管理 -->
+  <div class="sheet-backdrop hidden" id="configSheet">
+    <div class="sheet">
+      <div class="sheet-head">
+        <h3>服务器配置 <span class="mono c-dim" style="font-size:11px;font-weight:400">v1.1.0</span></h3>
+        <button type="button" class="icon-btn" data-close="configSheet">✕</button>
+      </div>
+      <div class="sheet-body">
+        <div class="profile-bar">
+          <select id="profileSelect"></select>
+          <button type="button" class="btn btn-ghost btn-xs" id="btnNewProfile">+ 新建</button>
+          <button type="button" class="btn btn-ghost btn-xs c-red" id="btnDelProfile">删除</button>
+        </div>
+        <form id="profileForm" autocomplete="off">
+          <label class="field">
+            <span>配置名称</span>
+            <input type="text" name="name" placeholder="例如：主生存服" required />
+          </label>
+          <div class="field-row">
+            <label class="field flex-2">
+              <span>服务器地址</span>
+              <input type="text" name="host" placeholder="mc.example.com 或 IP" required />
+            </label>
+            <label class="field flex-1">
+              <span>端口</span>
+              <input type="number" name="port" value="25565" min="1" max="65535" required />
+            </label>
+          </div>
+          <label class="field">
+            <span>用户名（离线账号 / OP 名）</span>
+            <input type="text" name="username" maxlength="16" placeholder="例如：AdminBot" required />
+          </label>
+          <label class="field">
+            <span>AuthMe 密码（可选，留空不自动登录）</span>
+            <input type="password" name="authmePassword" placeholder="进服自动执行 /login，未注册自动 /register" />
+          </label>
+          <div class="field-row">
+            <label class="field flex-1">
+              <span>游戏版本</span>
+              <input type="text" name="version" value="auto" placeholder="auto 或 1.12.2" />
+            </label>
+            <label class="field flex-1">
+              <span>模组加载器</span>
+              <select name="loader">
+                <option value="auto">自动识别</option>
+                <option value="vanilla">原版 / 插件 / Fabric</option>
+                <option value="fml1">Forge FML1 (1.7-1.12)</option>
+                <option value="fml2">Forge FML2 (1.13-1.17)</option>
+                <option value="fml3">Forge FML3 (1.18-1.20.1)</option>
+              </select>
+            </label>
+          </div>
+          <label class="check-row">
+            <input type="checkbox" name="autoConnect" checked />
+            <span>启动应用时自动连接</span>
+          </label>
+          <label class="check-row">
+            <input type="checkbox" name="autoReconnect" checked />
+            <span>断线后自动重连（每 5 秒）</span>
+          </label>
+          <div class="sheet-actions">
+            <button type="button" class="btn btn-ghost flex-1" id="btnSaveOnly">仅保存</button>
+            <button type="submit" class="btn btn-primary flex-2">保存并连接</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- 弹窗 2：单玩家快捷操作 -->
+  <div class="sheet-backdrop hidden" id="playerSheet">
+    <div class="sheet">
+      <div class="sheet-head">
+        <h3 id="playerSheetName">玩家操作</h3>
+        <button type="button" class="icon-btn" data-close="playerSheet">✕</button>
+      </div>
+      <div class="sheet-body">
+        <div class="player-sheet-meta mono" id="playerSheetMeta"></div>
+        <div class="preset-grid cols-2" id="playerSheetActions"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 弹窗 3：添加自定义预设 -->
+  <div class="sheet-backdrop hidden" id="customPresetSheet">
+    <div class="sheet">
+      <div class="sheet-head">
+        <h3>添加自定义预设</h3>
+        <button type="button" class="icon-btn" data-close="customPresetSheet">✕</button>
+      </div>
+      <div class="sheet-body">
+        <form id="customPresetForm" autocomplete="off">
+          <label class="field">
+            <span>按钮名称</span>
+            <input type="text" name="label" placeholder="例如：回主城" required />
+          </label>
+          <label class="field">
+            <span>执行命令</span>
+            <input type="text" name="command" class="mono" placeholder="例如：/spawn 或 /say 服务器即将重启" required />
+          </label>
+          <div class="sheet-actions">
+            <button type="submit" class="btn btn-primary flex-1">保存预设</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-host" id="toastHost" aria-live="polite"></div>
+  <script src="app.js"></script>
+</body>
+</html>
