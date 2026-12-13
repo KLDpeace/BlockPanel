@@ -1,0 +1,24 @@
+# Build artifacts
+dist/
+releases/
+build/
+*.apk
+*.idsig
+*.aab
+*.dex
+*.class
+
+# Signing keys
+*.keystore
+*.jks
+key.properties
+
+# Local config / secrets
+.env
+local.properties
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+*.iml
