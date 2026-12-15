@@ -63,6 +63,76 @@ const DEFAULT_CUSTOM_PRESETS = [
   { id: 'c2', label: '公告问好', command: '/say 服务器运行正常' }
 ]
 
+const AI_PROVIDERS = {
+  deepseek: { name: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
+  openai: { name: 'OpenAI', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
+  siliconflow: { name: '硅基流动', baseUrl: 'https://api.siliconflow.cn/v1', model: 'Qwen/Qwen2.5-72B-Instruct' },
+  qwen: { name: '阿里云百炼', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen-plus' },
+  zhipu: { name: '智谱 GLM', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4-flash' },
+  ollama: { name: '本地 Ollama', baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:7b' }
+}
+
+const DEFAULT_AI_CONFIG = {
+  baseUrl: 'https://api.deepseek.com/v1',
+  apiKey: '',
+  model: 'deepseek-chat',
+  autoExec: true,
+  triggersEnabled: true
+}
+
+const AI_TRIGGER_EVENT_LABELS = {
+  player_join: '玩家加入',
+  player_leave: '玩家退出',
+  creative_mode: '开启创造',
+  keyword_hit: '命中特定词',
+  chat_contains: '聊天包含文本',
+  term_error: '终端报错',
+  online_ge: '在线人数≥'
+}
+
+const AI_TRIGGER_TEMPLATES = {
+  join_welcome: {
+    name: '新玩家进服欢迎',
+    event: 'player_join',
+    match: '',
+    cooldownSec: 15,
+    prompt: '在公屏发送一条简短友好的欢迎消息欢迎 {{player}} 加入服务器，并顺便告知当前在线 {{online}} 人'
+  },
+  creative_guard: {
+    name: '开创自动处理',
+    event: 'creative_mode',
+    match: '',
+    cooldownSec: 20,
+    prompt: '检测到 {{player}} 开启了创造模式，请立即把他切回生存模式并在公屏提醒禁止私自开创'
+  },
+  chat_help: {
+    name: '聊天求助自动回城',
+    event: 'chat_contains',
+    match: '卡住了',
+    cooldownSec: 30,
+    prompt: '玩家 {{player}} 在聊天里说「{{text}}」，请把他传送到出生点 (0 80 0) 并在公屏回复已帮他脱困'
+  },
+  err_check: {
+    name: '终端报错自动排查',
+    event: 'term_error',
+    match: '',
+    cooldownSec: 60,
+    prompt: '终端出现报错：{{text}}。请先分析原因，如果需要保存世界或执行安全排查指令请直接执行，并简短总结结果'
+  }
+}
+
+let aiConfig = { ...DEFAULT_AI_CONFIG, ...Store.get('aiConfig', {}) }
+let aiTriggers = Store.get('aiTriggers', [])
+if (!Array.isArray(aiTriggers)) aiTriggers = []
+let aiTriggerQueue = []
+let prevConnState = 'disconnected'
+let prevPlayerNames = new Set()
+let termAiMode = false
+let aiBusy = false
+let aiAbortRunId = 0
+let aiAgentHistory = []
+let aiDiagFocusLine = ''
+
 const savedProfilesRaw = Store.get('profiles', null)
 const hasSavedProfiles = Array.isArray(savedProfilesRaw) && savedProfilesRaw.length > 0
 let profiles = hasSavedProfiles ? savedProfilesRaw : [{ ...DEFAULT_PROFILE }]
@@ -667,15 +737,37 @@ window.__bpBack = function () {
 // ---------- Native 事件与调用 ----------
 window.__bpEvent = function (type, payload) {
   if (type === 'state') {
-    mcState = payload || mcState
+    const nextState = payload || mcState
+    const nowOnline = nextState.state === 'online'
+    const nextNames = new Set((nextState.players || []).filter(p => !p.isSelf && p.username).map(p => p.username))
+    if (prevConnState === 'online' && nowOnline) {
+      for (const oldName of prevPlayerNames) {
+        if (!nextNames.has(oldName)) {
+          evaluateAiTriggers('player_leave', { player: oldName, online: nextState.onlinePlayers ?? nextNames.size })
+        }
+      }
+    }
+    prevConnState = nextState.state || 'disconnected'
+    prevPlayerNames = nextNames
+    mcState = nextState
     renderAll()
+    if (nowOnline) {
+      evaluateAiTriggers('online_ge', { online: mcState.onlinePlayers ?? (mcState.players || []).length })
+    }
   } else if (type === 'terminal') {
     if (!mcState.terminal) mcState.terminal = []
     mcState.terminal.push(payload)
     if (mcState.terminal.length > 250) mcState.terminal.shift()
     appendTerminalLine(payload)
     renderMiniTerm()
-  } else if (type === 'pingResult' || type === 'execResult') {
+    if (payload && payload.kind !== 'out' && payload.text) {
+      const sender = extractPlayerFromLine(payload.text)
+      evaluateAiTriggers('chat_contains', { player: sender, text: payload.text })
+      if (isLikelyErrorLine(payload)) {
+        evaluateAiTriggers('term_error', { player: sender, text: payload.text })
+      }
+    }
+  } else if (type === 'pingResult' || type === 'execResult' || type === 'aiResult') {
     const cb = pendingReqs.get(payload.reqId)
     if (cb) {
       pendingReqs.delete(payload.reqId)
@@ -688,8 +780,14 @@ window.__bpEvent = function (type, payload) {
     switchPage(payload)
   } else if (type === 'playerJoined' && payload && payload.username) {
     toast(`${payload.username} 加入了游戏（当前在线 ${payload.onlineCount || 1} 人）`)
+    evaluateAiTriggers('player_join', { player: payload.username, online: payload.onlineCount || mcState.onlinePlayers || 1 })
   } else if (type === 'keywordMatched' && payload && payload.keyword) {
     toast(`特定词「${payload.keyword}」：${String(payload.text || '').slice(0, 48)}`)
+    evaluateAiTriggers('keyword_hit', {
+      player: extractPlayerFromLine(payload.text || ''),
+      keyword: payload.keyword,
+      text: payload.text || ''
+    })
   } else if (type === 'creativeLog' && Array.isArray(payload)) {
     creativeLog = payload
     renderCreativeLog()
@@ -697,6 +795,7 @@ window.__bpEvent = function (type, payload) {
     toast(payload.reverted
       ? `开创提醒：${payload.username} 已自动切回生存`
       : `开创提醒：${payload.username} 开启了创造模式`, true)
+    evaluateAiTriggers('creative_mode', { player: payload.username, text: payload.event || '开启创造模式' })
   }
 }
 
@@ -890,6 +989,12 @@ function isPassiveChat (entry) {
   return entry && entry.kind === 'in' && /^<[^>]+>\s/.test(entry.text || '')
 }
 
+function isLikelyErrorLine (e) {
+  if (!e || !e.text) return false
+  if (e.kind === 'warn') return true
+  return /error|exception|failed|unknown|incorrect|invalid|denied|permission|timed out|refused|reset|disconnect|无法|失败|错误|异常|未知|权限|拒绝|超时|断开/i.test(e.text)
+}
+
 function formatLineHtml (e, withDelete = true) {
   const cls = e.kind === 'out' ? 't-out' : e.kind === 'sys' ? 't-sys' : e.kind === 'warn' ? 't-warn' : 't-in'
   const prefix = e.kind === 'out' ? '&gt; ' : ''
@@ -897,8 +1002,9 @@ function formatLineHtml (e, withDelete = true) {
   const hitCls = e.matchedKeyword ? ' t-kw-hit' : ''
   const kwTag = e.matchedKeyword ? `<span class="t-kw-tag">命中:${esc(e.matchedKeyword)}</span>` : ''
   const idAttr = e.id ? ` data-tid="${esc(e.id)}"` : ''
+  const aiBtn = (withDelete && isLikelyErrorLine(e)) ? `<button type="button" class="t-ai-btn" data-ai-line="${esc(e.text)}" aria-label="AI 诊断此报错">AI诊断</button>` : ''
   const delBtn = (withDelete && e.id) ? `<button type="button" class="t-del" data-del-term="${esc(e.id)}" aria-label="删除此条">×</button>` : ''
-  return `<div class="t-line ${cls}${hiddenCls}${hitCls}" data-chat="${isPassiveChat(e) ? '1' : '0'}"${idAttr}><div class="t-body"><span class="t-ts">${esc(e.ts)}</span>${kwTag}${prefix}${esc(e.text)}</div>${delBtn}</div>`
+  return `<div class="t-line ${cls}${hiddenCls}${hitCls}" data-chat="${isPassiveChat(e) ? '1' : '0'}"${idAttr}><div class="t-body"><span class="t-ts">${esc(e.ts)}</span>${kwTag}${prefix}${esc(e.text)}</div>${aiBtn}${delBtn}</div>`
 }
 
 function renderTerminalFull () {
@@ -1228,14 +1334,33 @@ function bindEvents () {
     renderMiniTerm()
   })
 
-  // 终端输入与历史
+  // 终端输入与历史（支持普通指令与 AI Agent 自然语言双模式）
+  const applyTermAiModeUi = () => {
+    $('btnTermAiMode').classList.toggle('active', termAiMode)
+    $('termForm').classList.toggle('ai-mode', termAiMode)
+    $('termInput').placeholder = termAiMode
+      ? '说人话让 AI 自动执行，如：改晴天并给我一组钻石...'
+      : '输入 /命令 或聊天...'
+    $('btnTermSend').textContent = termAiMode ? 'AI 执行' : '执行'
+  }
+  $('btnTermAiMode').addEventListener('click', () => {
+    termAiMode = !termAiMode
+    applyTermAiModeUi()
+    $('termInput').focus()
+  })
+
   $('termForm').addEventListener('submit', (ev) => {
     ev.preventDefault()
     const inp = $('termInput')
     const cmd = inp.value.trim()
     if (!cmd) return
     inp.value = ''
-    runCommand(cmd)
+    if (termAiMode) {
+      openAiSheet('agent')
+      runAiAgent(cmd)
+    } else {
+      runCommand(cmd)
+    }
   })
   $('btnHistUp').addEventListener('click', () => {
     if (!cmdHistory.length) return
@@ -1839,6 +1964,42 @@ function bindEvents () {
       return
     }
 
+    const aiLineBtn = ev.target.closest('[data-ai-line]')
+    if (aiLineBtn) {
+      const line = aiLineBtn.dataset.aiLine || ''
+      openAiSheet('diag', line)
+      runAiDiagnosis(line)
+      return
+    }
+
+    const aiRunCmd = ev.target.closest('[data-ai-runcmd]')
+    if (aiRunCmd) {
+      const cmd = aiRunCmd.dataset.aiRuncmd || ''
+      if (!cmd) return
+      aiRunCmd.disabled = true
+      aiRunCmd.textContent = '执行中...'
+      runCommandAsync(cmd).then(res => {
+        if (res.blocked) {
+          aiRunCmd.textContent = '已拦截'
+          toast(res.error || '安全拦截', true)
+        } else if (res.ok) {
+          aiRunCmd.textContent = '已执行'
+          const reply = (res.replies && res.replies.length) ? res.replies.join(' | ') : (res.timedOut ? '已发送（无回执）' : '完成')
+          const card = aiRunCmd.closest('.ai-cmd-item')
+          if (card) {
+            let rc = card.querySelector('.ai-cmd-receipt')
+            if (!rc) { rc = document.createElement('div'); rc.className = 'ai-cmd-receipt mono'; card.appendChild(rc) }
+            rc.textContent = `回执 (${res.latencyMs || 0}ms): ${reply}`
+          }
+        } else {
+          aiRunCmd.disabled = false
+          aiRunCmd.textContent = '重试'
+          toast(res.error || '执行失败', true)
+        }
+      })
+      return
+    }
+
     const delTerm = ev.target.closest('[data-del-term]')
     if (delTerm) {
       const tid = delTerm.dataset.delTerm
@@ -1875,9 +2036,703 @@ function bindEvents () {
   })
 }
 
+// ---------- 终端 AI 助手（报错分析 + ReAct 自然语言 Agent） ----------
+function saveAiConfig () {
+  Store.set('aiConfig', aiConfig)
+  syncAiUi()
+}
+
+function isAiConfigured () {
+  const url = (aiConfig.baseUrl || '').trim()
+  const key = (aiConfig.apiKey || '').trim()
+  const isLocal = /^https?:\/\/(127\.0\.0\.1|localhost|192\.168\.|10\.)/i.test(url)
+  return !!url && (isLocal || !!key)
+}
+
+function syncAiUi () {
+  const configured = isAiConfigured()
+  const badgeText = configured ? (aiConfig.model || '已配置') : '未配置'
+  const badge = $('aiModelBadge')
+  if (badge) {
+    badge.textContent = badgeText
+    badge.classList.toggle('on', configured)
+  }
+  const lbl = $('lblAiStatus')
+  if (lbl) lbl.textContent = badgeText
+  const autoBtn = $('btnAiAutoExec')
+  if (autoBtn) {
+    const on = aiConfig.autoExec !== false
+    autoBtn.classList.toggle('on', on)
+    autoBtn.textContent = on ? '自动执行：开' : '自动执行：关（仅预览）'
+  }
+  const f = $('aiConfigForm')
+  if (f) {
+    f.baseUrl.value = aiConfig.baseUrl || ''
+    f.apiKey.value = aiConfig.apiKey || ''
+    f.model.value = aiConfig.model || ''
+  }
+}
+
+function switchAiSubTab (sub) {
+  const active = sub === 'diag' ? 'diag' : 'agent'
+  document.querySelectorAll('#aiSubTabs .sub-tab').forEach(t => {
+    t.classList.toggle('active', t.dataset.aisub === active)
+  })
+  $('ai-pane-agent').classList.toggle('hidden', active !== 'agent')
+  $('ai-pane-diag').classList.toggle('hidden', active !== 'diag')
+}
+
+function goToAiSettings () {
+  closeSheet('aiSheet')
+  switchPage('settings')
+  document.querySelectorAll('#settingsSubTabs .sub-tab').forEach(t => {
+    t.classList.toggle('active', t.dataset.sub === 'general')
+  })
+  $('sub-server').classList.add('hidden')
+  $('sub-general').classList.remove('hidden')
+  const sec = $('secAiConfig')
+  if (sec) setTimeout(() => sec.scrollIntoView({ behavior: 'smooth', block: 'center' }), 80)
+}
+
+function openAiSheet (sub = 'agent', focusLine = '') {
+  syncAiUi()
+  if (focusLine) {
+    aiDiagFocusLine = focusLine
+    $('aiDiagTarget').textContent = '指定报错：' + focusLine
+  } else if (sub === 'diag') {
+    aiDiagFocusLine = ''
+    $('aiDiagTarget').textContent = '自动抓取最近终端日志与报错'
+  }
+  switchAiSubTab(sub)
+  openSheet('aiSheet')
+}
+
+function setAiBusy (busy) {
+  aiBusy = !!busy
+  $('btnAiStop').classList.toggle('hidden', !aiBusy)
+  $('btnAiAgentSend').disabled = aiBusy
+  $('btnAiRunDiag').disabled = aiBusy
+  $('btnAiAgentSend').textContent = aiBusy ? '思考中...' : '执行'
+  $('btnAiRunDiag').textContent = aiBusy ? '分析中...' : '开始分析'
+}
+
+function isHighRiskAiCommand (cmd) {
+  const s = String(cmd || '').trim().toLowerCase()
+  return /^\/?(stop|restart|ban-ip|pardon-ip|deop|save-off)\b/.test(s) ||
+    /^\/?whitelist\s+off\b/.test(s) ||
+    /^\/?kill\s+@(a|e)\b/.test(s)
+}
+
+function runCommandAsync (cmd) {
+  const trimmed = String(cmd || '').trim()
+  if (!trimmed) return Promise.resolve({ ok: false, error: '空指令' })
+  const blockReason = checkCommandSafety(trimmed)
+  if (blockReason) return Promise.resolve({ ok: false, blocked: true, error: blockReason })
+  if (mcState.state !== 'online') return Promise.resolve({ ok: false, error: '尚未连接服务器' })
+  if (!native || typeof native.execCommand !== 'function') {
+    return Promise.resolve({ ok: false, error: '当前为浏览器预览模式，无法执行 MC 指令' })
+  }
+  return new Promise((resolve) => {
+    const reqId = 'aic_' + (reqCounter++)
+    const timer = setTimeout(() => {
+      if (pendingReqs.has(reqId)) {
+        pendingReqs.delete(reqId)
+        resolve({ ok: true, timedOut: true, replies: [], latencyMs: 3200 })
+      }
+    }, 3500)
+    pendingReqs.set(reqId, (res) => {
+      clearTimeout(timer)
+      resolve(res || { ok: false, error: '无回执' })
+    })
+    native.execCommand(reqId, trimmed)
+  })
+}
+
+function callAiNative (messages, temperature = 0.25) {
+  if (!isAiConfigured()) {
+    return Promise.resolve({ ok: false, needConfig: true, error: '请先在「API 配置」中填写 API 地址与 API Key' })
+  }
+  const payload = {
+    baseUrl: (aiConfig.baseUrl || '').trim(),
+    apiKey: (aiConfig.apiKey || '').trim(),
+    model: (aiConfig.model || 'deepseek-chat').trim(),
+    messages,
+    temperature,
+    timeoutMs: 45000
+  }
+  if (native && typeof native.aiRequest === 'function') {
+    return new Promise((resolve) => {
+      const reqId = 'ai_' + (reqCounter++)
+      const timer = setTimeout(() => {
+        if (pendingReqs.has(reqId)) {
+          pendingReqs.delete(reqId)
+          resolve({ ok: false, error: 'AI 请求超时 (48s)' })
+        }
+      }, 48000)
+      pendingReqs.set(reqId, (res) => {
+        clearTimeout(timer)
+        resolve(res || { ok: false, error: 'AI 无响应' })
+      })
+      native.aiRequest(reqId, JSON.stringify(payload))
+    })
+  }
+  // 浏览器预览模式 fallback
+  const base = payload.baseUrl.replace(/\/+$/, '')
+  const url = base.endsWith('/chat/completions') ? base : (base + '/chat/completions')
+  const headers = { 'Content-Type': 'application/json' }
+  if (payload.apiKey) headers.Authorization = 'Bearer ' + payload.apiKey
+  return fetch(url, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ model: payload.model, messages, temperature, stream: false })
+  }).then(async r => {
+    const data = await r.json().catch(() => ({}))
+    if (!r.ok) return { ok: false, error: `HTTP ${r.status}: ${data?.error?.message || r.statusText}` }
+    const content = data?.choices?.[0]?.message?.content || ''
+    return { ok: true, content }
+  }).catch(err => ({ ok: false, error: String(err && err.message || err) }))
+}
+
+function parseAiJson (rawText) {
+  const text = String(rawText || '').trim()
+  if (!text) return null
+  const fence = text.match(/```(?:json)?\s*([\s\S]*?)```/i)
+  const candidate = fence ? fence[1].trim() : text
+  try { return JSON.parse(candidate) } catch {}
+  const first = candidate.indexOf('{')
+  const last = candidate.lastIndexOf('}')
+  if (first >= 0 && last > first) {
+    try { return JSON.parse(candidate.slice(first, last + 1)) } catch {}
+  }
+  return null
+}
+
+function buildMcServerContext (maxLines = 18) {
+  const players = (mcState.players || []).map(p => `${p.username}(${p.gamemodeName || '未知'}${p.isSelf ? ',自己' : ''})`)
+  const recent = (mcState.terminal || []).slice(-maxLines).map(e => `[${e.ts || ''}][${e.kind || 'in'}] ${e.text || ''}`)
+  return {
+    connectionState: mcState.state || 'disconnected',
+    serverError: mcState.error || '',
+    version: mcState.version || '未知',
+    loader: mcState.loaderName || mcState.loader || '未知',
+    modCount: mcState.modCount || 0,
+    selfUsername: mcState.username || getActiveProfile().username || '',
+    opLevel: mcState.opLevel || 0,
+    selfGamemode: ['生存', '创造', '冒险', '旁观'][mcState.selfGamemode] || '未知',
+    worldTimeSlot: mcState.worldTimeSlot || '未知',
+    worldWeather: mcState.worldWeather || '未知',
+    worldDifficulty: ['和平', '简单', '普通', '困难'][mcState.worldDifficulty] || '未知',
+    onlineCount: mcState.onlinePlayers || players.length,
+    maxPlayers: mcState.maxPlayers || 0,
+    onlinePlayers: players,
+    recentTerminal: recent
+  }
+}
+
+async function runAiDiagnosis (focusLine = '') {
+  if (aiBusy) return
+  if (!isAiConfigured()) {
+    goToAiSettings()
+    toast('请先在设置中配置 AI 接口后再进行报错分析', true)
+    return
+  }
+  const box = $('aiDiagResult')
+  box.innerHTML = '<div class="ai-msg"><div class="ai-reply">正在收集服务器上下文与终端日志，AI 分析中...</div></div>'
+  setAiBusy(true)
+  const runId = ++aiAbortRunId
+
+  const ctx = buildMcServerContext(30)
+  const target = (focusLine || aiDiagFocusLine || '').trim()
+  const sysPrompt = [
+    '你是资深 Minecraft Java 版服务器运维与协议排错专家（熟悉 1.7.10~1.21 原版/Spigot/Paper/Forge/Fabric、指令语法差异、权限/OP、AuthMe、网络断连）。',
+    '请根据提供的服务器状态与终端日志分析报错原因，并严格只输出一个 JSON 对象，不要包含额外解释：',
+    '{"summary":"一句话中文结论","cause":"详细根因说明（分点清晰）","suggestions":["可执行建议1","建议2"],"commands":[{"cmd":"/修复或排查指令","desc":"指令用途"}]}',
+    '注意：commands 仅给出安全、适配当前 MC 版本的真实指令，若无需执行指令请返回空数组 []。'
+  ].join('\n')
+  const userPrompt = (target ? `【用户重点指向的报错行】\n${target}\n\n` : '') +
+    `【当前服务器与终端日志上下文】\n${JSON.stringify(ctx, null, 2)}`
+
+  const res = await callAiNative([
+    { role: 'system', content: sysPrompt },
+    { role: 'user', content: userPrompt }
+  ], 0.2)
+  if (runId !== aiAbortRunId) return
+  setAiBusy(false)
+
+  if (!res.ok) {
+    box.innerHTML = `<div class="ai-msg ai-msg-err"><div class="ai-reply">诊断失败：${esc(res.error || '未知错误')}</div></div>`
+    if (res.needConfig) goToAiSettings()
+    return
+  }
+
+  const parsed = parseAiJson(res.content)
+  if (!parsed) {
+    box.innerHTML = `<div class="ai-diag-card"><div class="ai-diag-title">AI 诊断结果</div><div class="ai-diag-text">${esc(res.content)}</div></div>`
+    return
+  }
+
+  const sugs = Array.isArray(parsed.suggestions) ? parsed.suggestions : []
+  const cmds = Array.isArray(parsed.commands) ? parsed.commands : []
+  let html = ''
+  if (parsed.summary) {
+    html += `<div class="ai-diag-card"><div class="ai-diag-title">诊断摘要</div><div class="ai-diag-text">${esc(parsed.summary)}</div></div>`
+  }
+  if (parsed.cause) {
+    html += `<div class="ai-diag-card"><div class="ai-diag-title">可能原因</div><div class="ai-diag-text">${esc(parsed.cause)}</div></div>`
+  }
+  if (sugs.length) {
+    html += `<div class="ai-diag-card"><div class="ai-diag-title">修复建议</div><ul class="ai-diag-ul">${sugs.map(s => `<li>${esc(s)}</li>`).join('')}</ul></div>`
+  }
+  if (cmds.length) {
+    html += `<div class="ai-diag-card"><div class="ai-diag-title">推荐快捷指令</div><div class="ai-cmd-list">${cmds.map(item => {
+      const c = typeof item === 'string' ? item : (item && item.cmd || '')
+      const d = typeof item === 'object' && item ? (item.desc || '') : ''
+      if (!c) return ''
+      return `<div class="ai-cmd-item"><div class="ai-cmd-top"><span class="ai-cmd-code mono">${esc(c)}</span><button type="button" class="ai-cmd-btn" data-ai-runcmd="${esc(c)}">执行</button></div>${d ? `<div class="ai-cmd-receipt">${esc(d)}</div>` : ''}</div>`
+    }).join('')}</div></div>`
+  }
+  box.innerHTML = html || `<div class="ai-diag-card"><div class="ai-diag-text">${esc(res.content)}</div></div>`
+}
+
+function appendAgentNode (html) {
+  const feed = $('aiAgentFeed')
+  if (feed.querySelector('.empty-tip')) feed.innerHTML = ''
+  const wrap = document.createElement('div')
+  wrap.innerHTML = html
+  const node = wrap.firstElementChild
+  feed.appendChild(node)
+  feed.scrollTop = feed.scrollHeight
+  return node
+}
+
+async function runAiAgent (userGoal, opts = {}) {
+  const goal = String(userGoal || '').trim()
+  if (!goal || aiBusy) return
+  if (!isAiConfigured()) {
+    if (!opts.triggerName) {
+      goToAiSettings()
+      toast('请先在设置中配置 AI 接口后再使用 Agent', true)
+    }
+    return
+  }
+
+  const prefixHtml = opts.triggerName ? `<div class="ai-thought" style="margin-bottom:3px">自动触发 · ${esc(opts.triggerName)}</div>` : ''
+  appendAgentNode(`<div class="ai-msg ai-msg-user">${prefixHtml}${esc(goal)}</div>`)
+  setAiBusy(true)
+  const runId = ++aiAbortRunId
+
+  const sysPrompt = [
+    '你是 BlockPanel 的 Minecraft Java 版服务器运维 Agent，能理解用户自然语言并拆解为精确的 MC 指令自动执行。',
+    '你必须严格只输出一个 JSON 对象，禁止输出任何 JSON 以外的文字：',
+    '{"thought":"简短分析当前状态与下一步计划","reply":"给用户的简明中文说明","commands":["/指令1","/指令2"],"done":true}',
+    '核心规则：',
+    '1. 严格匹配当前服务器 MC 版本语法（例如 1.13+ 用 /gamemode survival @a、/give 玩家 minecraft:diamond 64；1.12.2 及以下注意旧语法）。',
+    '2. 涉及自己时优先使用当前登录名 selfUsername 或 @s；涉及在线玩家请参考 onlinePlayers 列表。',
+    '3. 如果需要先查询信息（如 /list、/tps、/gamerule）再做决定，把 done 设为 false，系统会把服务端真实回执发给你进行下一轮决策；任务完成或只需回复用户时把 done 设为 true。',
+    '4. 严禁输出 /ban-ip 127.0.0.1 或破坏性死循环指令；若用户未连接服务器，请直接告知用户先连接并将 commands 设为 []、done 设为 true。'
+  ].join('\n')
+
+  if (aiAgentHistory.length > 8) aiAgentHistory = aiAgentHistory.slice(-8)
+  aiAgentHistory.push({
+    role: 'user',
+    content: `【用户需求】${goal}\n【当前服务器实时状态】\n${JSON.stringify(buildMcServerContext(12))}`
+  })
+
+  const maxSteps = 5
+  try {
+    for (let step = 1; step <= maxSteps; step++) {
+      if (runId !== aiAbortRunId) break
+      const thinkingEl = appendAgentNode(`<div class="ai-msg"><div class="ai-thought">Agent 第 ${step} 步思考中...</div></div>`)
+      const res = await callAiNative([{ role: 'system', content: sysPrompt }, ...aiAgentHistory], 0.2)
+      if (runId !== aiAbortRunId) { thinkingEl.remove(); break }
+
+      if (!res.ok) {
+        thinkingEl.className = 'ai-msg ai-msg-err'
+        thinkingEl.innerHTML = `<div class="ai-reply">请求失败：${esc(res.error || '未知错误')}</div>`
+        break
+      }
+
+      const parsed = parseAiJson(res.content)
+      if (!parsed) {
+        thinkingEl.innerHTML = `<div class="ai-reply">${esc(res.content)}</div>`
+        aiAgentHistory.push({ role: 'assistant', content: res.content })
+        break
+      }
+
+      const thought = parsed.thought || ''
+      const reply = parsed.reply || ''
+      const commands = Array.isArray(parsed.commands) ? parsed.commands.map(c => String(c || '').trim()).filter(Boolean) : []
+      const done = parsed.done !== false
+
+      aiAgentHistory.push({ role: 'assistant', content: JSON.stringify(parsed) })
+
+      let cardHtml = ''
+      if (thought) cardHtml += `<div class="ai-thought">${esc(thought)}</div>`
+      if (reply) cardHtml += `<div class="ai-reply">${esc(reply)}</div>`
+      if (commands.length) cardHtml += '<div class="ai-cmd-list"></div>'
+      thinkingEl.innerHTML = cardHtml || '<div class="ai-reply">已处理</div>'
+
+      if (!commands.length) break
+
+      const listEl = thinkingEl.querySelector('.ai-cmd-list')
+      const autoExec = aiConfig.autoExec !== false
+      const observations = []
+      let pausedForManual = false
+
+      for (const cmd of commands) {
+        if (runId !== aiAbortRunId) break
+        const safetyErr = checkCommandSafety(cmd)
+        const highRisk = isHighRiskAiCommand(cmd)
+        const item = document.createElement('div')
+        item.className = 'ai-cmd-item'
+        listEl.appendChild(item)
+
+        if (safetyErr) {
+          item.innerHTML = `<div class="ai-cmd-top"><span class="ai-cmd-code mono">${esc(cmd)}</span><span class="ai-cmd-status err">安全拦截</span></div><div class="ai-cmd-receipt">${esc(safetyErr)}</div>`
+          observations.push(`${cmd} => 安全拦截: ${safetyErr}`)
+          continue
+        }
+
+        if (!autoExec || highRisk || mcState.state !== 'online') {
+          pausedForManual = true
+          const btnCls = highRisk ? 'ai-cmd-btn danger' : 'ai-cmd-btn'
+          const btnLbl = highRisk ? '高危·确认执行' : '执行'
+          item.innerHTML = `<div class="ai-cmd-top"><span class="ai-cmd-code mono">${esc(cmd)}</span><button type="button" class="${btnCls}" data-ai-runcmd="${esc(cmd)}">${btnLbl}</button></div>`
+          continue
+        }
+
+        item.innerHTML = `<div class="ai-cmd-top"><span class="ai-cmd-code mono">${esc(cmd)}</span><span class="ai-cmd-status warn">执行中...</span></div>`
+        $('aiAgentFeed').scrollTop = $('aiAgentFeed').scrollHeight
+        const execRes = await runCommandAsync(cmd)
+        if (runId !== aiAbortRunId) break
+
+        const statusEl = item.querySelector('.ai-cmd-status')
+        const replyTxt = (execRes.replies && execRes.replies.length)
+          ? execRes.replies.join(' | ')
+          : (execRes.timedOut ? '已发送（2.5s 内无回执）' : (execRes.error || '已执行'))
+        if (execRes.ok) {
+          statusEl.className = 'ai-cmd-status'
+          statusEl.textContent = `已执行 (${execRes.latencyMs || 0}ms)`
+        } else {
+          statusEl.className = 'ai-cmd-status err'
+          statusEl.textContent = '失败'
+        }
+        const rc = document.createElement('div')
+        rc.className = 'ai-cmd-receipt mono'
+        rc.textContent = '回执: ' + replyTxt
+        item.appendChild(rc)
+        $('aiAgentFeed').scrollTop = $('aiAgentFeed').scrollHeight
+        observations.push(`${cmd} => ${execRes.ok ? 'OK' : 'ERR'}: ${replyTxt}`)
+      }
+
+      if (done || pausedForManual || !observations.length || step === maxSteps) break
+      aiAgentHistory.push({
+        role: 'user',
+        content: `【第 ${step} 步指令执行回执】\n${observations.join('\n')}\n请根据回执判断是否需要补充指令或汇总结果给用户。`
+      })
+    }
+  } finally {
+    if (runId === aiAbortRunId) {
+      setAiBusy(false)
+      if (aiTriggerQueue.length > 0) setTimeout(drainAiTriggerQueue, 400)
+    }
+  }
+}
+
+// ---------- Agent 自动化触发器引擎 ----------
+function saveAiTriggers () {
+  Store.set('aiTriggers', aiTriggers)
+  renderAiTriggers()
+}
+
+function extractPlayerFromLine (text) {
+  const s = String(text || '')
+  const m1 = s.match(/^<([^>]{1,24})>\s/)
+  if (m1) return m1[1].trim()
+  const m2 = s.match(/^\[([^\]]{1,24})\]\s/)
+  if (m2) return m2[1].trim()
+  return ''
+}
+
+function resolveTriggerPrompt (tpl, ctx) {
+  const now = new Date()
+  const pad = n => String(n).padStart(2, '0')
+  const tStr = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`
+  return String(tpl || '')
+    .replace(/\{\{player\}\}/g, ctx.player || '目标玩家')
+    .replace(/\{\{text\}\}/g, ctx.text || '')
+    .replace(/\{\{keyword\}\}/g, ctx.keyword || '')
+    .replace(/\{\{online\}\}/g, String(ctx.online ?? mcState.onlinePlayers ?? 0))
+    .replace(/\{\{time\}\}/g, tStr)
+}
+
+function doesTriggerMatch (trg, eventType, ctx) {
+  if (!trg || trg.enabled === false || trg.event !== eventType) return false
+  const m = String(trg.match || '').trim()
+  if (eventType === 'online_ge') {
+    const threshold = parseInt(m, 10)
+    if (isNaN(threshold) || threshold <= 0) return false
+    return (ctx.online ?? 0) >= threshold
+  }
+  if (!m) return true
+  const ml = m.toLowerCase()
+  if (eventType === 'player_join' || eventType === 'player_leave' || eventType === 'creative_mode') {
+    return String(ctx.player || '').toLowerCase().includes(ml)
+  }
+  if (eventType === 'keyword_hit') {
+    return String(ctx.keyword || '').toLowerCase().includes(ml) || String(ctx.text || '').toLowerCase().includes(ml)
+  }
+  if (eventType === 'chat_contains' || eventType === 'term_error') {
+    return String(ctx.text || '').toLowerCase().includes(ml)
+  }
+  return false
+}
+
+function evaluateAiTriggers (eventType, ctx = {}) {
+  if (aiConfig.triggersEnabled === false || !aiTriggers.length || !isAiConfigured()) return
+  const now = Date.now()
+  let dirty = false
+  for (const trg of aiTriggers) {
+    if (!doesTriggerMatch(trg, eventType, ctx)) continue
+    const cdMs = Math.max(5, parseInt(trg.cooldownSec, 10) || 30) * 1000
+    if (now - (trg.lastFiredAt || 0) < cdMs) continue
+    trg.lastFiredAt = now
+    trg.fireCount = (trg.fireCount || 0) + 1
+    dirty = true
+    const resolved = resolveTriggerPrompt(trg.prompt, ctx)
+    if (aiTriggerQueue.length < 3) {
+      aiTriggerQueue.push({ triggerName: trg.name || '未命名触发器', prompt: resolved })
+    }
+  }
+  if (dirty) saveAiTriggers()
+  drainAiTriggerQueue()
+}
+
+function drainAiTriggerQueue () {
+  if (aiBusy || !aiTriggerQueue.length) return
+  const job = aiTriggerQueue.shift()
+  if (!job) return
+  toast(`触发器「${job.triggerName}」已唤醒 Agent`)
+  runAiAgent(job.prompt, { triggerName: job.triggerName })
+}
+
+function renderAiTriggers () {
+  const masterBtn = $('btnAiTriggersMaster')
+  if (masterBtn) {
+    const on = aiConfig.triggersEnabled !== false
+    masterBtn.classList.toggle('on', on)
+    masterBtn.textContent = on ? '总开关：开' : '总开关：关'
+  }
+  const box = $('aiTriggerList')
+  if (!box) return
+  if (!aiTriggers.length) {
+    box.innerHTML = '<div class="empty-tip" style="padding:18px">暂无触发器。点击「+ 新建」或上方模板，配置满足条件时自动唤醒 Agent 执行操作。</div>'
+    return
+  }
+  box.innerHTML = aiTriggers.map(t => {
+    const evLabel = AI_TRIGGER_EVENT_LABELS[t.event] || t.event
+    const condText = t.match ? `${evLabel}: ${t.match}` : evLabel
+    const cd = Math.max(5, parseInt(t.cooldownSec, 10) || 30)
+    const cnt = t.fireCount || 0
+    return `<div class="trg-item">
+      <div class="trg-top">
+        <div class="trg-title">
+          <span>${esc(t.name)}</span>
+          <span class="trg-badge">${esc(condText)}</span>
+        </div>
+        <button type="button" class="ai-auto-pill ${t.enabled !== false ? 'on' : ''}" data-trg-toggle="${esc(t.id)}">${t.enabled !== false ? '已启用' : '已暂停'}</button>
+      </div>
+      <div class="trg-prompt">${esc(t.prompt)}</div>
+      <div class="trg-foot">
+        <span class="mono">冷却 ${cd}s · 已触发 ${cnt} 次</span>
+        <div class="trg-acts">
+          <button type="button" class="trg-mini-btn" data-trg-test="${esc(t.id)}">测试唤醒</button>
+          <button type="button" class="trg-mini-btn danger" data-trg-del="${esc(t.id)}">删除</button>
+        </div>
+      </div>
+    </div>`
+  }).join('')
+}
+
+function updateTriggerMatchHint (evType) {
+  const lbl = $('trgMatchLabel')
+  const inp = $('trgMatchInput')
+  if (!lbl || !inp) return
+  const hints = {
+    player_join: ['指定玩家名（可选，留空匹配任意玩家）', '例如：Steve（留空=任意玩家）'],
+    player_leave: ['指定玩家名（可选，留空匹配任意玩家）', '例如：Steve（留空=任意玩家）'],
+    creative_mode: ['指定玩家名（可选，留空匹配任意开创玩家）', '留空=任意开启创造的玩家'],
+    keyword_hit: ['限定特定词（可选，留空匹配所有特定词提醒）', '留空=命中任意已配置的特定词'],
+    chat_contains: ['聊天/终端需包含的关键词', '例如：卡住了、!tp、求助'],
+    term_error: ['报错包含的关键词（可选，留空匹配所有报错）', '例如：OutOfMemory、timeout（留空=所有报错）'],
+    online_ge: ['在线人数阈值（填正整数）', '例如：10（在线人数 ≥ 10 时触发）']
+  }
+  const [l, p] = hints[evType] || ['匹配条件（可选）', '留空表示任意触发']
+  lbl.textContent = l
+  inp.placeholder = p
+}
+
+function bindAiEvents () {
+  document.querySelectorAll('#aiSubTabs .sub-tab').forEach(tab => {
+    tab.addEventListener('click', () => switchAiSubTab(tab.dataset.aisub))
+  })
+  $('btnAiStop').addEventListener('click', () => {
+    aiAbortRunId++
+    setAiBusy(false)
+    toast('已停止 AI 执行')
+  })
+  $('btnAiAutoExec').addEventListener('click', () => {
+    aiConfig.autoExec = aiConfig.autoExec === false
+    saveAiConfig()
+  })
+  $('btnAiClearAgent').addEventListener('click', () => {
+    aiAgentHistory = []
+    $('aiAgentFeed').innerHTML = '<div class="empty-tip">对话已清空，直接输入自然语言需求让 AI 自动执行指令。</div>'
+  })
+  document.querySelectorAll('#aiQuickPrompts [data-aiprompt]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      if (aiBusy) return
+      runAiAgent(btn.dataset.aiprompt)
+    })
+  })
+  $('aiAgentForm').addEventListener('submit', (ev) => {
+    ev.preventDefault()
+    const inp = $('aiAgentInput')
+    const txt = inp.value.trim()
+    if (!txt) return
+    inp.value = ''
+    runAiAgent(txt)
+  })
+  $('btnAiRunDiag').addEventListener('click', () => runAiDiagnosis(aiDiagFocusLine))
+
+  document.querySelectorAll('#aiProviderPresets [data-aiprovider]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const p = AI_PROVIDERS[btn.dataset.aiprovider]
+      if (!p) return
+      const f = $('aiConfigForm')
+      f.baseUrl.value = p.baseUrl
+      f.model.value = p.model
+      toast(`已填入 ${p.name} 模板，请补充 API Key 后保存`)
+    })
+  })
+  $('aiConfigForm').addEventListener('submit', (ev) => {
+    ev.preventDefault()
+    const f = ev.target
+    aiConfig.baseUrl = f.baseUrl.value.trim()
+    aiConfig.apiKey = f.apiKey.value.trim()
+    aiConfig.model = f.model.value.trim() || 'deepseek-chat'
+    saveAiConfig()
+    toast('AI 配置已保存')
+  })
+  $('btnAiTest').addEventListener('click', async () => {
+    const f = $('aiConfigForm')
+    aiConfig.baseUrl = f.baseUrl.value.trim()
+    aiConfig.apiKey = f.apiKey.value.trim()
+    aiConfig.model = f.model.value.trim() || 'deepseek-chat'
+    saveAiConfig()
+    const btn = $('btnAiTest')
+    btn.disabled = true
+    btn.textContent = '测试中...'
+    const res = await callAiNative([{ role: 'user', content: '回复OK' }], 0)
+    btn.disabled = false
+    btn.textContent = '测试连通'
+    if (res.ok) toast(`连接成功 (${res.latencyMs || 0}ms): ${String(res.content || '').slice(0, 32)}`)
+    else toast('连通失败: ' + (res.error || '未知错误'), true)
+  })
+
+  // Agent 触发器事件绑定
+  $('btnAiTriggersMaster').addEventListener('click', () => {
+    aiConfig.triggersEnabled = aiConfig.triggersEnabled === false
+    saveAiConfig()
+    renderAiTriggers()
+    toast(aiConfig.triggersEnabled ? '已开启 Agent 自动触发器' : '已暂停所有 Agent 触发器')
+  })
+  $('btnAddAiTrigger').addEventListener('click', () => {
+    $('aiTriggerForm').reset()
+    updateTriggerMatchHint($('trgEventSelect').value)
+    openSheet('aiTriggerSheet')
+  })
+  $('trgEventSelect').addEventListener('change', (ev) => updateTriggerMatchHint(ev.target.value))
+  document.querySelectorAll('#aiTriggerTemplates [data-trgtpl]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const tpl = AI_TRIGGER_TEMPLATES[btn.dataset.trgtpl]
+      if (!tpl) return
+      aiTriggers.push({
+        id: 'trg_' + Date.now() + '_' + Math.floor(Math.random() * 1000),
+        enabled: true,
+        lastFiredAt: 0,
+        fireCount: 0,
+        ...tpl
+      })
+      saveAiTriggers()
+      toast('已添加触发器模板：' + tpl.name)
+    })
+  })
+  $('aiTriggerForm').addEventListener('submit', (ev) => {
+    ev.preventDefault()
+    const f = ev.target
+    const name = f.name.value.trim()
+    const event = f.event.value
+    const match = f.match.value.trim()
+    const prompt = f.prompt.value.trim()
+    const cooldownSec = Math.max(5, Math.min(3600, parseInt(f.cooldownSec.value, 10) || 30))
+    if (!name || !prompt) return
+    if (event === 'online_ge' && !(parseInt(match, 10) > 0)) {
+      toast('在线人数阈值请填写正整数', true)
+      return
+    }
+    aiTriggers.push({
+      id: 'trg_' + Date.now() + '_' + Math.floor(Math.random() * 1000),
+      name,
+      event,
+      match,
+      prompt,
+      cooldownSec,
+      enabled: true,
+      lastFiredAt: 0,
+      fireCount: 0
+    })
+    saveAiTriggers()
+    closeSheet('aiTriggerSheet')
+    toast('已保存触发器：' + name)
+  })
+  $('aiTriggerList').addEventListener('click', (ev) => {
+    const tog = ev.target.closest('[data-trg-toggle]')
+    if (tog) {
+      const t = aiTriggers.find(x => x.id === tog.dataset.trgToggle)
+      if (t) { t.enabled = t.enabled === false; saveAiTriggers() }
+      return
+    }
+    const del = ev.target.closest('[data-trg-del]')
+    if (del) {
+      aiTriggers = aiTriggers.filter(x => x.id !== del.dataset.trgDel)
+      saveAiTriggers()
+      toast('已删除触发器')
+      return
+    }
+    const test = ev.target.closest('[data-trg-test]')
+    if (test) {
+      const t = aiTriggers.find(x => x.id === test.dataset.trgTest)
+      if (!t) return
+      if (!isAiConfigured()) { toast('请先在上方配置 AI 接口并保存', true); return }
+      const sample = resolveTriggerPrompt(t.prompt, {
+        player: getActiveProfile().username || 'Steve',
+        text: t.match || '测试触发事件',
+        keyword: t.match || '测试词',
+        online: mcState.onlinePlayers || 1
+      })
+      openAiSheet('agent')
+      runAiAgent(sample, { triggerName: t.name + ' (测试)' })
+    }
+  })
+}
+
 applyTheme(prefs.theme)
 applyTouchPixelIcons()
 bindEvents()
+bindAiEvents()
+syncAiUi()
+renderAiTriggers()
 applyTermQuickBar()
 renderCustomPresets()
 renderSettingsProfiles()

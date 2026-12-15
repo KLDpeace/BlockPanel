@@ -23,6 +23,7 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
+import com.blockpanel.app.ai.AiAssistantClient;
 import com.blockpanel.app.gl.NativePovView;
 import com.blockpanel.app.keepalive.KeepAliveConfig;
 import com.blockpanel.app.keepalive.KeepAliveManager;
@@ -33,6 +34,7 @@ import com.mccontroller.mc.ServerPinger;
 
 import java.io.InputStream;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -616,6 +618,40 @@ public final class MainActivity extends Activity implements McSessionHolder.UiCa
         @JavascriptInterface
         public void setFullscreen(boolean enable, boolean landscape) {
             applyFullscreen(enable, landscape);
+        }
+
+        @SuppressWarnings("unchecked")
+        @JavascriptInterface
+        public void aiRequest(final String reqId, final String payloadJson) {
+            ioPool.execute(() -> {
+                long t0 = System.currentTimeMillis();
+                Map<String, Object> res = new LinkedHashMap<>();
+                res.put("reqId", reqId);
+                try {
+                    Map<String, Object> req = Json.parseObject(payloadJson);
+                    String baseUrl = Json.str(req, "baseUrl", "");
+                    String apiKey = Json.str(req, "apiKey", "");
+                    String model = Json.str(req, "model", "");
+                    Object msgObj = req.get("messages");
+                    if (!(msgObj instanceof List)) {
+                        throw new IllegalArgumentException("缺少 messages 参数");
+                    }
+                    double temp = 0.25;
+                    Object tObj = req.get("temperature");
+                    if (tObj instanceof Number) temp = ((Number) tObj).doubleValue();
+                    int timeoutMs = Json.num(req, "timeoutMs", 45000);
+                    String content = AiAssistantClient.chatCompletion(
+                            baseUrl, apiKey, model, (List<Object>) msgObj, temp, timeoutMs);
+                    res.put("ok", true);
+                    res.put("content", content);
+                    res.put("latencyMs", System.currentTimeMillis() - t0);
+                } catch (Exception e) {
+                    res.put("ok", false);
+                    res.put("error", e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName());
+                    res.put("latencyMs", System.currentTimeMillis() - t0);
+                }
+                pushJsEvent("aiResult", res);
+            });
         }
     }
 

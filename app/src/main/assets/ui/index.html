@@ -35,7 +35,7 @@
         <span class="top-meta mono" id="topPlayersCount">0 / 0</span>
       </div>
       <div class="top-right hidden" id="topRightSettings">
-        <span class="top-meta mono">v1.11.0</span>
+        <span class="top-meta mono">v1.18.0</span>
       </div>
     </header>
 
@@ -118,6 +118,7 @@
           <button type="button" class="chip mono" data-qcmd="/op ">/op …</button>
         </div>
         <form class="term-input-bar" id="termForm">
+          <button type="button" class="ai-mode-btn" id="btnTermAiMode" title="切换 AI Agent 自然语言模式">AI</button>
           <button type="button" class="hist-btn" id="btnHistUp" aria-label="上一条历史">↑</button>
           <button type="button" class="hist-btn" id="btnHistDown" aria-label="下一条历史">↓</button>
           <input type="text" id="termInput" class="mono" placeholder="输入 /命令 或聊天..." autocomplete="off" />
@@ -452,7 +453,62 @@
             </div>
           </div>
 
-          <div class="about-foot mono">BlockPanel v1.16.1 · MIT License</div>
+          <div class="sec-wrap" id="secAiConfig">
+            <div class="sec-head">
+              <span>终端 AI 助手配置</span>
+              <span class="mono seg-sync" id="lblAiStatus">未配置</span>
+            </div>
+            <div class="form-card">
+              <div class="ai-presets" id="aiProviderPresets">
+                <button type="button" class="chip" data-aiprovider="deepseek">DeepSeek</button>
+                <button type="button" class="chip" data-aiprovider="openai">OpenAI</button>
+                <button type="button" class="chip" data-aiprovider="siliconflow">硅基流动</button>
+                <button type="button" class="chip" data-aiprovider="qwen">阿里云百炼</button>
+                <button type="button" class="chip" data-aiprovider="zhipu">智谱 GLM</button>
+                <button type="button" class="chip" data-aiprovider="ollama">本地 Ollama</button>
+              </div>
+              <form class="ai-cfg-form" id="aiConfigForm">
+                <div class="field">
+                  <label>API Base URL（OpenAI 兼容接口）</label>
+                  <input type="url" name="baseUrl" class="mono" placeholder="https://api.deepseek.com/v1" required />
+                </div>
+                <div class="field">
+                  <label>API Key（仅存本机，本地 Ollama 可留空）</label>
+                  <input type="password" name="apiKey" class="mono" placeholder="sk-..." autocomplete="off" />
+                </div>
+                <div class="field">
+                  <label>模型名称（Model）</label>
+                  <input type="text" name="model" class="mono" placeholder="deepseek-chat" required />
+                </div>
+                <div class="ai-cfg-tip">安全保护：涉及 /stop、/ban-ip、/deop 等高危指令时，即使开启自动执行也会强制按钮二次确认；127.0.0.1 回环封禁防护同样生效。</div>
+                <div class="form-actions">
+                  <button type="button" class="btn btn-ghost flex-1" id="btnAiTest">测试连通</button>
+                  <button type="submit" class="btn btn-primary flex-2">保存配置</button>
+                </div>
+              </form>
+            </div>
+          </div>
+
+          <div class="sec-wrap" id="secAiTriggers">
+            <div class="sec-head">
+              <span>Agent 自动触发器</span>
+              <div class="trg-head-acts">
+                <button type="button" class="ai-auto-pill on" id="btnAiTriggersMaster">总开关：开</button>
+                <button type="button" class="link-btn" id="btnAddAiTrigger">+ 新建</button>
+              </div>
+            </div>
+            <div class="ai-presets" id="aiTriggerTemplates" style="margin-bottom:8px">
+              <button type="button" class="chip" data-trgtpl="join_welcome">+ 进服欢迎</button>
+              <button type="button" class="chip" data-trgtpl="creative_guard">+ 开创处理</button>
+              <button type="button" class="chip" data-trgtpl="chat_help">+ 聊天求助</button>
+              <button type="button" class="chip" data-trgtpl="err_check">+ 报错排查</button>
+            </div>
+            <div class="list-card" id="aiTriggerList">
+              <div class="empty-tip" style="padding:18px">暂无触发器。点击「+ 新建」或上方模板，配置满足条件时自动唤醒 Agent 执行操作。</div>
+            </div>
+          </div>
+
+          <div class="about-foot mono">BlockPanel v1.18.0 · MIT License</div>
         </div>
       </section>
     </main>
@@ -660,6 +716,106 @@
           <div class="mc-inv-grid mc-inv-hot" id="mcInvHotSlots"></div>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- 终端 AI 助手抽屉（Agent 自然语言执行 / 报错分析 / API 配置） -->
+  <div class="sheet-backdrop hidden" id="aiSheet">
+    <div class="sheet sheet-ai">
+      <div class="sheet-head">
+        <div class="pov-title-wrap">
+          <h3>终端 AI 助手</h3>
+          <span class="ka-pill mono" id="aiModelBadge">未配置</span>
+        </div>
+        <div class="sheet-head-acts">
+          <button type="button" class="top-act hidden" id="btnAiStop">停止</button>
+          <button type="button" class="top-act" data-close="aiSheet">✕</button>
+        </div>
+      </div>
+
+      <div class="sub-tabs ai-sub-tabs" id="aiSubTabs">
+        <button type="button" class="sub-tab active" data-aisub="agent">Agent 指令</button>
+        <button type="button" class="sub-tab" data-aisub="diag">报错分析</button>
+      </div>
+
+      <!-- AI 子标签 1：自然语言 Agent -->
+      <div class="ai-pane" id="ai-pane-agent">
+        <div class="ai-toolbar">
+          <button type="button" class="ai-auto-pill on" id="btnAiAutoExec">自动执行：开</button>
+          <button type="button" class="top-act" id="btnAiClearAgent">清空记录</button>
+        </div>
+        <div class="ai-presets" id="aiQuickPrompts">
+          <button type="button" class="chip" data-aiprompt="把天气改成晴天，时间设为白天">晴天+白天</button>
+          <button type="button" class="chip" data-aiprompt="查一下服务器在线人数和TPS，然后总结告诉我">查人数与TPS</button>
+          <button type="button" class="chip" data-aiprompt="把所有玩家都切回生存模式并保存世界">全员切生存</button>
+          <button type="button" class="chip" data-aiprompt="给我一组钻石和一把钻石镐">给钻石+镐</button>
+        </div>
+        <div class="ai-feed" id="aiAgentFeed">
+          <div class="empty-tip">直接说人话（如「把天气改晴并给我一组火把」），AI 会结合当前版本、在线玩家与回执自动拆解并执行指令。</div>
+        </div>
+        <form class="ai-input-bar" id="aiAgentForm">
+          <input type="text" id="aiAgentInput" placeholder="输入自然语言需求，AI 自动执行指令..." autocomplete="off" />
+          <button type="submit" class="btn btn-primary btn-sm" id="btnAiAgentSend">执行</button>
+        </form>
+      </div>
+
+      <!-- AI 子标签 2：报错分析 -->
+      <div class="ai-pane hidden" id="ai-pane-diag">
+        <div class="ai-diag-bar">
+          <div class="ai-diag-target mono" id="aiDiagTarget">自动抓取最近终端日志与报错</div>
+          <button type="button" class="btn btn-primary btn-sm" id="btnAiRunDiag">开始分析</button>
+        </div>
+        <div class="ai-feed" id="aiDiagResult">
+          <div class="empty-tip">点击「开始分析」自动诊断最近终端报错，或在终端日志中直接点击报错行右侧的「AI诊断」按钮进行精准分析。</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 新建 / 编辑 Agent 触发器弹窗 -->
+  <div class="sheet-backdrop hidden" id="aiTriggerSheet">
+    <div class="sheet">
+      <div class="sheet-head">
+        <h3>新建 Agent 触发器</h3>
+        <button type="button" class="top-act" data-close="aiTriggerSheet">✕</button>
+      </div>
+      <form id="aiTriggerForm" class="sheet-body" autocomplete="off">
+        <div class="field">
+          <label>触发器名称</label>
+          <input type="text" name="name" placeholder="例如：玩家求助自动回城" required />
+        </div>
+        <div class="field-row">
+          <div class="field flex-2">
+            <label>触发条件</label>
+            <select name="event" id="trgEventSelect">
+              <option value="player_join">玩家加入游戏</option>
+              <option value="player_leave">玩家退出游戏</option>
+              <option value="creative_mode">玩家开启创造模式</option>
+              <option value="keyword_hit">聊天命中特定词</option>
+              <option value="chat_contains">聊天/终端包含文本</option>
+              <option value="term_error">终端出现报错/异常</option>
+              <option value="online_ge">在线人数达到阈值</option>
+            </select>
+          </div>
+          <div class="field flex-1">
+            <label>冷却(秒)</label>
+            <input type="number" name="cooldownSec" class="mono" value="30" min="5" max="3600" required />
+          </div>
+        </div>
+        <div class="field">
+          <label id="trgMatchLabel">匹配条件（可选，留空匹配任意玩家）</label>
+          <input type="text" name="match" id="trgMatchInput" placeholder="留空表示任意触发；填词条/玩家名/数字" />
+        </div>
+        <div class="field">
+          <label>唤醒 Agent 执行的操作（自然语言）</label>
+          <textarea name="prompt" rows="3" placeholder="例如：在公屏欢迎 {{player}} 加入服务器，并告知当前在线 {{online}} 人" required></textarea>
+        </div>
+        <div class="ai-cfg-tip">可用变量：<span class="mono">{{player}}</span> 触发玩家 · <span class="mono">{{text}}</span> 原文 · <span class="mono">{{keyword}}</span> 命中词 · <span class="mono">{{online}}</span> 在线人数</div>
+        <div class="form-actions">
+          <button type="button" class="btn btn-ghost flex-1" data-close="aiTriggerSheet">取消</button>
+          <button type="submit" class="btn btn-primary flex-2">保存触发器</button>
+        </div>
+      </form>
     </div>
   </div>
 
