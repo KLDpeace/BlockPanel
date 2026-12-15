@@ -300,6 +300,16 @@ public final class MainActivity extends Activity implements McSessionHolder.UiCa
         pushJsEvent("creativeLog", session.getCreativeLog());
     }
 
+    @Override
+    public void onAiWakeLog(Map<String, Object> log) {
+        pushJsEvent("aiWakeLog", log);
+    }
+
+    @Override
+    public void onAiPendingConfirm(Map<String, Object> pending) {
+        pushJsEvent("aiPendingConfirm", pending);
+    }
+
     private void pushJsEvent(String type, Object payload) {
         if (!pageReady || webView == null) return;
         final String js = "window.__bpEvent && window.__bpEvent("
@@ -652,6 +662,105 @@ public final class MainActivity extends Activity implements McSessionHolder.UiCa
                 }
                 pushJsEvent("aiResult", res);
             });
+        }
+
+        // ---------- 本地 SQLite + FTS5 长期记忆库桥接 ----------
+        @JavascriptInterface
+        public String listMemories(String profileId, String category) {
+            try {
+                return Json.stringify(session.getMemoryStore().listMemories(profileId, category));
+            } catch (Exception e) {
+                return "[]";
+            }
+        }
+
+        @JavascriptInterface
+        public String searchMemories(String profileId, String query, int limit) {
+            try {
+                return Json.stringify(session.getMemoryStore().searchMemories(profileId, query, limit));
+            } catch (Exception e) {
+                return "[]";
+            }
+        }
+
+        @JavascriptInterface
+        public String upsertMemory(String itemJson) {
+            try {
+                Map<String, Object> item = Json.parseObject(itemJson);
+                Map<String, Object> saved = session.getMemoryStore().upsertMemory(item);
+                return Json.stringify(saved);
+            } catch (Exception e) {
+                Map<String, Object> err = new LinkedHashMap<>();
+                err.put("ok", false);
+                err.put("error", e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName());
+                return Json.stringify(err);
+            }
+        }
+
+        @JavascriptInterface
+        public boolean deleteMemory(String id) {
+            try {
+                return session.getMemoryStore().deleteMemory(id);
+            } catch (Exception e) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public boolean clearMemories(String profileId) {
+            try {
+                return session.getMemoryStore().clearMemories(profileId);
+            } catch (Exception e) {
+                return false;
+            }
+        }
+
+        // ---------- 后台三级唤醒引擎：待确认高危指令与正则干测 ----------
+        @JavascriptInterface
+        public String getPendingAiActions() {
+            try {
+                return Json.stringify(session.getAiWakeEngine().getPendingAiActions());
+            } catch (Exception e) {
+                return "[]";
+            }
+        }
+
+        @JavascriptInterface
+        public String resolvePendingAiAction(String actionId, boolean approve) {
+            try {
+                return Json.stringify(session.getAiWakeEngine().resolvePendingAiAction(actionId, approve));
+            } catch (Exception e) {
+                Map<String, Object> err = new LinkedHashMap<>();
+                err.put("ok", false);
+                err.put("error", e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName());
+                return Json.stringify(err);
+            }
+        }
+
+        @JavascriptInterface
+        public String dryRunTriggerRegex(String regexOrKeywordsJson, int limit) {
+            try {
+                return Json.stringify(session.getAiWakeEngine().dryRunTriggerRegex(regexOrKeywordsJson, limit));
+            } catch (Exception e) {
+                Map<String, Object> err = new LinkedHashMap<>();
+                err.put("ok", false);
+                err.put("valid", false);
+                err.put("matchCount", 0);
+                err.put("sampleMatches", java.util.Collections.emptyList());
+                err.put("error", e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName());
+                return Json.stringify(err);
+            }
+        }
+
+        @JavascriptInterface
+        public boolean sendAiNotification(String title, String body, boolean urgent) {
+            return PlayerNotificationHelper.notifyAiAlert(
+                    MainActivity.this,
+                    session.getActiveServerName(),
+                    title,
+                    body,
+                    urgent
+            );
         }
     }
 

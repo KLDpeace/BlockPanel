@@ -4,11 +4,10 @@ const $ = (id) => document.getElementById(id)
 const native = window.BlockPanel || null
 
 const THEMES = {
-  matcha: { name: '抹茶纸感', bg: '#F7F3E8', nav: '#FFFFFF' },
-  sakura: { name: '樱花粉', bg: '#FFF5F7', nav: '#FFFFFF' },
-  honey: { name: '蜂蜜奶油', bg: '#FFF9EC', nav: '#FFFFFF' },
-  mint: { name: '薄荷莫奈', bg: '#F2FAF5', nav: '#FFFFFF' },
-  strawberry: { name: '草莓牛奶', bg: '#FFF6F8', nav: '#FFFFFF' }
+  f1: { name: '工程合成器', bg: '#F1EFEA', nav: '#E5E2DA' },
+  f3: { name: '高精像素掌机', bg: '#E3E1D7', nav: '#2A2C30' },
+  f4: { name: '墨水战术本', bg: '#F5F4EE', nav: '#FFFFFF' },
+  f5: { name: '军工夜战终端', bg: '#232723', nav: '#141714' }
 }
 
 const Store = {
@@ -39,7 +38,7 @@ const DEFAULT_PROFILE = {
 }
 
 const DEFAULT_PREFS = {
-  theme: 'matcha',
+  theme: 'f1',
   autoConnect: true,
   autoReconnect: true,
   showAddress: false,
@@ -76,8 +75,10 @@ const DEFAULT_AI_CONFIG = {
   baseUrl: 'https://api.deepseek.com/v1',
   apiKey: '',
   model: 'deepseek-chat',
+  routerModel: '',
   autoExec: true,
-  triggersEnabled: true
+  triggersEnabled: true,
+  aiNotifyEnabled: true
 }
 
 const AI_TRIGGER_EVENT_LABELS = {
@@ -144,6 +145,10 @@ let cmdHistory = Store.get('cmdHistory', [])
 let histIdx = cmdHistory.length
 
 let currentPage = 'home'
+let prevPageBeforeAi = 'home'
+let aiMemCat = ''
+let aiWakeLogs = []
+let aiPendingActions = []
 let termOnlyCmds = false
 let termQuickOpen = prefs.termQuickOpen !== false
 let expandedPlayer = null
@@ -254,7 +259,7 @@ function savePrefs () {
 }
 
 function applyTheme (id) {
-  const key = THEMES[id] ? id : 'matcha'
+  const key = THEMES[id] ? id : 'f1'
   prefs.theme = key
   document.documentElement.setAttribute('data-theme', key)
   document.querySelectorAll('[data-theme-pick]').forEach(btn => {
@@ -293,11 +298,13 @@ function checkCommandSafety (cmd) {
 
 // ---------- 页面与弹窗 ----------
 function switchPage (name) {
+  if (name === 'ai' && currentPage !== 'ai') prevPageBeforeAi = currentPage || 'home'
   currentPage = name
   document.querySelectorAll('.page').forEach(p => p.classList.toggle('active', p.id === 'page-' + name))
   document.querySelectorAll('.tab-item').forEach(t => t.classList.toggle('active', t.dataset.page === name))
-  ;['Home', 'Terminal', 'Presets', 'Players', 'Settings'].forEach(k => {
-    $('topRight' + k).classList.toggle('hidden', k.toLowerCase() !== name)
+  ;['Home', 'Terminal', 'Presets', 'Players', 'Settings', 'Ai'].forEach(k => {
+    const el = $('topRight' + k)
+    if (el) el.classList.toggle('hidden', k.toLowerCase() !== name)
   })
   if (name === 'terminal') {
     const w = $('termWell')
@@ -306,6 +313,11 @@ function switchPage (name) {
     renderSettingsProfiles()
     fillProfileForm(getActiveProfile())
     renderGeneralSwitches()
+    syncAiUi()
+    renderAiTriggers()
+  } else if (name === 'ai') {
+    syncAiUi()
+    refreshPendingAiActions()
   }
 }
 
@@ -730,6 +742,7 @@ window.__bpBack = function () {
   if (!$('inventorySheet').classList.contains('hidden')) { $('inventorySheet').classList.add('hidden'); return true }
   if (openSheetId === 'pov3dSheet' && povFullscreen) { setPovFullscreen(false, false); return true }
   if (openSheetId) { closeSheet(openSheetId); return true }
+  if (currentPage === 'ai') { switchPage(prevPageBeforeAi && prevPageBeforeAi !== 'ai' ? prevPageBeforeAi : 'home'); return true }
   if (currentPage !== 'home') { switchPage('home'); return true }
   return false
 }
@@ -796,6 +809,13 @@ window.__bpEvent = function (type, payload) {
       ? `开创提醒：${payload.username} 已自动切回生存`
       : `开创提醒：${payload.username} 开启了创造模式`, true)
     evaluateAiTriggers('creative_mode', { player: payload.username, text: payload.event || '开启创造模式' })
+  } else if (type === 'aiWakeLog' && payload) {
+    aiWakeLogs.unshift(payload)
+    if (aiWakeLogs.length > 80) aiWakeLogs.pop()
+    renderAiWakeLog()
+  } else if (type === 'aiPendingConfirm' && payload) {
+    refreshPendingAiActions(payload)
+    toast(`高危指令待确认：${payload.command || '请前往 AI 唤醒队列审批'}`, true)
   }
 }
 
@@ -1289,7 +1309,7 @@ function renderKeepAliveCard () {
 function isCopyAllowedTarget (target) {
   const el = target && target.nodeType === 3 ? target.parentElement : target
   if (!el || typeof el.closest !== 'function') return false
-  return !!el.closest('#termWell, #miniTerm, input, textarea')
+  return !!el.closest('#termWell, #miniTerm, #aiAgentFeed, #aiDiagResult, #aiMemoryList, #aiWakeLog, input, textarea')
 }
 
 document.addEventListener('selectstart', (e) => {
@@ -1309,6 +1329,7 @@ function bindEvents () {
   })
   $('btnGoPresets').addEventListener('click', () => switchPage('presets'))
   $('btnGoTerminal').addEventListener('click', () => switchPage('terminal'))
+  $('btnOpenAiPage').addEventListener('click', () => openAiSheet('agent'))
 
   $('btnConnectToggle').addEventListener('click', () => {
     if (mcState.state === 'online' || mcState.state === 'connecting' || mcState.state === 'reconnecting') runDisconnect()
@@ -1410,13 +1431,14 @@ function bindEvents () {
     toast('已添加预设：' + label)
   })
 
-  // 设置页双子标签
+  // 设置页子标签（服务器配置 / 通用与显示 / AI）
   document.querySelectorAll('#settingsSubTabs .sub-tab').forEach(tab => {
     tab.addEventListener('click', () => {
       const sub = tab.dataset.sub
       document.querySelectorAll('#settingsSubTabs .sub-tab').forEach(t => t.classList.toggle('active', t === tab))
       $('sub-server').classList.toggle('hidden', sub !== 'server')
       $('sub-general').classList.toggle('hidden', sub !== 'general')
+      $('sub-ai').classList.toggle('hidden', sub !== 'ai')
     })
   })
 
@@ -2065,33 +2087,44 @@ function syncAiUi () {
     autoBtn.classList.toggle('on', on)
     autoBtn.textContent = on ? '自动执行：开' : '自动执行：关（仅预览）'
   }
+  const notifySw = $('swAiNotifyEnabled')
+  if (notifySw) notifySw.classList.toggle('on', aiConfig.aiNotifyEnabled !== false)
   const f = $('aiConfigForm')
   if (f) {
     f.baseUrl.value = aiConfig.baseUrl || ''
     f.apiKey.value = aiConfig.apiKey || ''
     f.model.value = aiConfig.model || ''
+    if (f.routerModel) f.routerModel.value = aiConfig.routerModel || ''
   }
 }
 
 function switchAiSubTab (sub) {
-  const active = sub === 'diag' ? 'diag' : 'agent'
+  const valid = ['agent', 'diag', 'memory', 'wake']
+  const active = valid.includes(sub) ? sub : 'agent'
   document.querySelectorAll('#aiSubTabs .sub-tab').forEach(t => {
     t.classList.toggle('active', t.dataset.aisub === active)
   })
-  $('ai-pane-agent').classList.toggle('hidden', active !== 'agent')
-  $('ai-pane-diag').classList.toggle('hidden', active !== 'diag')
+  const wakeBtn = $('btnAiTabWake')
+  if (wakeBtn) wakeBtn.classList.toggle('active', active === 'wake')
+  valid.forEach(k => {
+    const pane = $('ai-pane-' + k)
+    if (pane) pane.classList.toggle('hidden', k !== active)
+  })
+  if (active === 'memory') renderAiMemories()
+  if (active === 'wake') {
+    refreshPendingAiActions()
+    renderAiWakeLog()
+  }
 }
 
 function goToAiSettings () {
-  closeSheet('aiSheet')
   switchPage('settings')
   document.querySelectorAll('#settingsSubTabs .sub-tab').forEach(t => {
-    t.classList.toggle('active', t.dataset.sub === 'general')
+    t.classList.toggle('active', t.dataset.sub === 'ai')
   })
   $('sub-server').classList.add('hidden')
-  $('sub-general').classList.remove('hidden')
-  const sec = $('secAiConfig')
-  if (sec) setTimeout(() => sec.scrollIntoView({ behavior: 'smooth', block: 'center' }), 80)
+  $('sub-general').classList.add('hidden')
+  $('sub-ai').classList.remove('hidden')
 }
 
 function openAiSheet (sub = 'agent', focusLine = '') {
@@ -2103,8 +2136,8 @@ function openAiSheet (sub = 'agent', focusLine = '') {
     aiDiagFocusLine = ''
     $('aiDiagTarget').textContent = '自动抓取最近终端日志与报错'
   }
+  switchPage('ai')
   switchAiSubTab(sub)
-  openSheet('aiSheet')
 }
 
 function setAiBusy (busy) {
@@ -2332,10 +2365,11 @@ async function runAiAgent (userGoal, opts = {}) {
     '4. 严禁输出 /ban-ip 127.0.0.1 或破坏性死循环指令；若用户未连接服务器，请直接告知用户先连接并将 commands 设为 []、done 设为 true。'
   ].join('\n')
 
+  const memCtx = collectMemoryContextForPrompt(goal)
   if (aiAgentHistory.length > 8) aiAgentHistory = aiAgentHistory.slice(-8)
   aiAgentHistory.push({
     role: 'user',
-    content: `【用户需求】${goal}\n【当前服务器实时状态】\n${JSON.stringify(buildMcServerContext(12))}`
+    content: `【用户需求】${goal}${memCtx ? '\n【当前服务器长期记忆】\n' + memCtx : ''}\n【当前服务器实时状态】\n${JSON.stringify(buildMcServerContext(12))}`
   })
 
   const maxSteps = 5
@@ -2366,11 +2400,19 @@ async function runAiAgent (userGoal, opts = {}) {
 
       aiAgentHistory.push({ role: 'assistant', content: JSON.stringify(parsed) })
 
+      if (parsed.notify && typeof parsed.notify === 'object' && aiConfig.aiNotifyEnabled !== false) {
+        const nt = String(parsed.notify.title || 'BlockPanel AI 提醒').trim()
+        const nb = String(parsed.notify.body || reply || '').trim()
+        if (nb && native && typeof native.sendAiNotification === 'function') {
+          try { native.sendAiNotification(nt, nb, !!parsed.notify.urgent) } catch {}
+        }
+      }
       let cardHtml = ''
       if (thought) cardHtml += `<div class="ai-thought">${esc(thought)}</div>`
       if (reply) cardHtml += `<div class="ai-reply">${esc(reply)}</div>`
       if (commands.length) cardHtml += '<div class="ai-cmd-list"></div>'
-      thinkingEl.innerHTML = cardHtml || '<div class="ai-reply">已处理</div>'
+      if (reply) cardHtml += `<div class="ai-msg-foot"><button type="button" class="trg-mini-btn" data-save-mem="${esc(reply.slice(0, 400))}">存记忆</button></div>`
+      thinkingEl.innerHTML = cardHtml || '<div class="ai-reply">已处理</div>' 
 
       if (!commands.length) break
 
@@ -2621,6 +2663,7 @@ function bindAiEvents () {
     aiConfig.baseUrl = f.baseUrl.value.trim()
     aiConfig.apiKey = f.apiKey.value.trim()
     aiConfig.model = f.model.value.trim() || 'deepseek-chat'
+    aiConfig.routerModel = f.routerModel ? f.routerModel.value.trim() : ''
     saveAiConfig()
     toast('AI 配置已保存')
   })
@@ -2629,6 +2672,7 @@ function bindAiEvents () {
     aiConfig.baseUrl = f.baseUrl.value.trim()
     aiConfig.apiKey = f.apiKey.value.trim()
     aiConfig.model = f.model.value.trim() || 'deepseek-chat'
+    aiConfig.routerModel = f.routerModel ? f.routerModel.value.trim() : ''
     saveAiConfig()
     const btn = $('btnAiTest')
     btn.disabled = true
@@ -2649,6 +2693,8 @@ function bindAiEvents () {
   })
   $('btnAddAiTrigger').addEventListener('click', () => {
     $('aiTriggerForm').reset()
+    const dr = $('dryRunResult')
+    if (dr) { dr.classList.add('hidden'); dr.innerHTML = '' }
     updateTriggerMatchHint($('trgEventSelect').value)
     openSheet('aiTriggerSheet')
   })
@@ -2681,11 +2727,18 @@ function bindAiEvents () {
       toast('在线人数阈值请填写正整数', true)
       return
     }
+    const compiledRegex = f.compiledRegex ? f.compiledRegex.value.trim() : ''
+    const kwRaw = f.keywords ? f.keywords.value.trim() : ''
+    const keywords = kwRaw ? kwRaw.split(/[,，\n]+/).map(s => s.trim()).filter(Boolean) : []
+    const useRouterModel = !!(f.useRouterModel && f.useRouterModel.checked)
     aiTriggers.push({
       id: 'trg_' + Date.now() + '_' + Math.floor(Math.random() * 1000),
       name,
       event,
       match,
+      compiledRegex,
+      keywords,
+      useRouterModel,
       prompt,
       cooldownSec,
       enabled: true,
@@ -2727,10 +2780,377 @@ function bindAiEvents () {
   })
 }
 
+
+// ---------- v1.19.0 本地 SQLite+FTS5 记忆库 & 后台三级唤醒队列 & v1.20.0 主动通知 ----------
+function getCurrentProfileId () {
+  const p = getActiveProfile()
+  return (p && p.id) ? String(p.id) : 'default'
+}
+
+function loadLocalMemoriesFallback (profileId) {
+  const all = Store.get('localMemoriesFallback', [])
+  return Array.isArray(all) ? all.filter(m => m.profile_id === profileId) : []
+}
+
+function saveLocalMemoriesFallback (profileId, items) {
+  const all = Store.get('localMemoriesFallback', [])
+  const others = Array.isArray(all) ? all.filter(m => m.profile_id !== profileId) : []
+  Store.set('localMemoriesFallback', [...others, ...items])
+}
+
+function fetchMemoriesList (category = '') {
+  const pid = getCurrentProfileId()
+  if (native && typeof native.listMemories === 'function') {
+    try {
+      const arr = JSON.parse(native.listMemories(pid, category || '') || '[]')
+      return Array.isArray(arr) ? arr : []
+    } catch { return [] }
+  }
+  const list = loadLocalMemoriesFallback(pid)
+  return category ? list.filter(m => m.category === category) : list
+}
+
+function searchMemoriesApi (query, limit = 5) {
+  const pid = getCurrentProfileId()
+  const q = String(query || '').trim()
+  if (!q) return fetchMemoriesList(aiMemCat)
+  if (native && typeof native.searchMemories === 'function') {
+    try {
+      const arr = JSON.parse(native.searchMemories(pid, q, limit) || '[]')
+      return Array.isArray(arr) ? arr : []
+    } catch { return [] }
+  }
+  const ql = q.toLowerCase()
+  return loadLocalMemoriesFallback(pid).filter(m =>
+    String(m.content || '').toLowerCase().includes(ql) || String(m.tags || '').toLowerCase().includes(ql)
+  ).slice(0, limit)
+}
+
+function upsertMemoryApi (item) {
+  const pid = getCurrentProfileId()
+  const payload = {
+    id: item.id || undefined,
+    profile_id: pid,
+    category: item.category || 'playbook',
+    tags: String(item.tags || '').trim(),
+    content: String(item.content || '').trim()
+  }
+  if (!payload.content) return null
+  if (native && typeof native.upsertMemory === 'function') {
+    try { return JSON.parse(native.upsertMemory(JSON.stringify(payload)) || 'null') } catch { return null }
+  }
+  const list = loadLocalMemoriesFallback(pid)
+  const now = Date.now()
+  if (payload.id) {
+    const idx = list.findIndex(x => x.id === payload.id)
+    if (idx >= 0) {
+      list[idx] = { ...list[idx], ...payload, updated_at: now }
+      saveLocalMemoriesFallback(pid, list)
+      return list[idx]
+    }
+  }
+  const created = { ...payload, id: 'mem_' + now, updated_at: now, hit_count: 0 }
+  list.unshift(created)
+  saveLocalMemoriesFallback(pid, list)
+  return created
+}
+
+function deleteMemoryApi (id) {
+  if (!id) return false
+  if (native && typeof native.deleteMemory === 'function') {
+    try { return !!native.deleteMemory(String(id)) } catch { return false }
+  }
+  const pid = getCurrentProfileId()
+  const list = loadLocalMemoriesFallback(pid).filter(x => x.id !== id)
+  saveLocalMemoriesFallback(pid, list)
+  return true
+}
+
+function clearMemoriesApi () {
+  const pid = getCurrentProfileId()
+  if (native && typeof native.clearMemories === 'function') {
+    try { return !!native.clearMemories(pid) } catch { return false }
+  }
+  saveLocalMemoriesFallback(pid, [])
+  return true
+}
+
+function collectMemoryContextForPrompt (goal) {
+  const cores = fetchMemoriesList('core').slice(0, 6)
+  const hits = searchMemoriesApi(goal, 5)
+  const seen = new Set()
+  const merged = []
+  for (const m of [...cores, ...hits]) {
+    if (!m || !m.content || seen.has(m.id || m.content)) continue
+    seen.add(m.id || m.content)
+    merged.push(`[${m.category || 'mem'}${m.tags ? ':' + m.tags : ''}] ${m.content}`)
+  }
+  return merged.join('\n')
+}
+
+function renderAiMemories (itemsOverride = null) {
+  const box = $('aiMemoryList')
+  if (!box) return
+  const items = Array.isArray(itemsOverride) ? itemsOverride : fetchMemoriesList(aiMemCat)
+  if (!items.length) {
+    box.innerHTML = '<div class="empty-tip">当前服务器暂无匹配记忆。点击「+ 新增」或在对聊回复中点击「存记忆」即可写入。</div>'
+    return
+  }
+  box.innerHTML = items.map(m => {
+    const cat = m.category || 'playbook'
+    const dt = m.updated_at ? new Date(m.updated_at).toLocaleString('zh-CN', { hour12: false }) : ''
+    return `<div class="mem-item">
+      <div class="mem-meta">
+        <span><span class="mem-cat ${esc(cat)}">${esc(cat)}</span> ${m.tags ? esc(m.tags) : ''}</span>
+        <span>命中 ${m.hit_count || 0}</span>
+      </div>
+      <div class="mem-content">${esc(m.content)}</div>
+      <div class="mem-foot">
+        <span class="mono">${esc(dt)}</span>
+        <div class="trg-acts">
+          <button type="button" class="trg-mini-btn" data-mem-edit="${esc(m.id)}">编辑</button>
+          <button type="button" class="trg-mini-btn danger" data-mem-del="${esc(m.id)}">删除</button>
+        </div>
+      </div>
+    </div>`
+  }).join('')
+}
+
+function updatePendingBadges () {
+  const n = aiPendingActions.length
+  const homeBadge = $('homeAiPendingBadge')
+  if (homeBadge) {
+    homeBadge.textContent = String(n)
+    homeBadge.classList.toggle('hidden', n <= 0)
+  }
+  const wakeCnt = $('aiWakePendingCount')
+  if (wakeCnt) wakeCnt.textContent = String(n)
+}
+
+function refreshPendingAiActions (pushedItem = null) {
+  if (native && typeof native.getPendingAiActions === 'function') {
+    try {
+      const arr = JSON.parse(native.getPendingAiActions() || '[]')
+      aiPendingActions = Array.isArray(arr) ? arr : []
+    } catch { aiPendingActions = [] }
+  } else if (pushedItem && pushedItem.id) {
+    if (!aiPendingActions.some(x => x.id === pushedItem.id)) aiPendingActions.unshift(pushedItem)
+  }
+  updatePendingBadges()
+  renderPendingAiActions()
+}
+
+function renderPendingAiActions () {
+  const box = $('aiPendingList')
+  if (!box) return
+  if (!aiPendingActions.length) {
+    box.innerHTML = '<div class="empty-tip" style="padding:14px">暂无待确认的高危指令。</div>'
+    return
+  }
+  box.innerHTML = aiPendingActions.map(a => {
+    const dt = a.ts ? new Date(a.ts).toLocaleTimeString('zh-CN', { hour12: false }) : ''
+    return `<div class="pending-card">
+      <div class="pending-head">
+        <span>高危待确认 · ${esc(a.triggerName || '后台唤醒')}</span>
+        <span class="mono">${esc(dt)}</span>
+      </div>
+      <div class="pending-cmd mono">${esc(a.command || '')}</div>
+      ${a.reason ? `<div class="ai-cmd-receipt">${esc(a.reason)}</div>` : ''}
+      <div class="pending-acts">
+        <button type="button" class="btn btn-danger btn-sm flex-1" data-pending-approve="${esc(a.id)}">确认执行</button>
+        <button type="button" class="btn btn-ghost btn-sm flex-1" data-pending-reject="${esc(a.id)}">取消拦截</button>
+      </div>
+    </div>`
+  }).join('')
+}
+
+function renderAiWakeLog () {
+  const box = $('aiWakeLog')
+  if (!box) return
+  if (!aiWakeLogs.length) {
+    box.innerHTML = '<div class="empty-tip">后台触发器运行时，L1/L2/L3 判定日志将实时显示在此。</div>'
+    return
+  }
+  box.innerHTML = aiWakeLogs.map(item => {
+    const dt = item.ts ? new Date(item.ts).toLocaleTimeString('zh-CN', { hour12: false }) : ''
+    const stage = String(item.stage || 'regex').toUpperCase()
+    const cmds = Array.isArray(item.commands) && item.commands.length ? ` · 指令: ${item.commands.join(', ')}` : ''
+    return `<div class="wake-row">
+      <div class="wake-top">
+        <span class="wake-stage ${item.woke ? 'woke' : ''}">${esc(stage)} · ${item.woke ? '唤醒' : '拦截'}</span>
+        <span>${esc(dt)}</span>
+      </div>
+      <div>${esc(item.reason || '-')}${esc(cmds)}</div>
+    </div>`
+  }).join('')
+}
+
+function bindV120AiEvents () {
+  $('btnAiBack').addEventListener('click', () => {
+    switchPage(prevPageBeforeAi && prevPageBeforeAi !== 'ai' ? prevPageBeforeAi : 'home')
+  })
+  $('btnAiOpenSettings').addEventListener('click', goToAiSettings)
+  $('btnGoAiPageFromSettings').addEventListener('click', () => openAiSheet('agent'))
+  $('btnAiTabWake').addEventListener('click', () => switchAiSubTab('wake'))
+
+  $('swAiNotifyEnabled').addEventListener('click', () => {
+    aiConfig.aiNotifyEnabled = aiConfig.aiNotifyEnabled === false
+    saveAiConfig()
+    toast(aiConfig.aiNotifyEnabled ? '已开启 AI 按需主动通知' : '已关闭 AI 普通主动通知（高危待确认仍强制推送）')
+  })
+  $('btnTestAiNotify').addEventListener('click', () => {
+    if (native && typeof native.sendAiNotification === 'function') {
+      const ok = native.sendAiNotification('BlockPanel AI 提醒测试', 'AI 按需主动通知通道工作正常（点击可直达终端）', false)
+      toast(ok ? '已发送 AI 主动通知测试' : '30 秒防刷屏限流中或通知权限未开启', !ok)
+    } else {
+      toast('浏览器预览模式：已模拟触发 AI 主动通知')
+    }
+  })
+
+  $('btnDryRunTrigger').addEventListener('click', () => {
+    const box = $('dryRunResult')
+    const regex = $('trgRegexInput').value.trim()
+    const kwRaw = $('trgKeywordsInput').value.trim()
+    const keywords = kwRaw ? kwRaw.split(/[,，\n]+/).map(s => s.trim()).filter(Boolean) : []
+    const payload = JSON.stringify({ compiledRegex: regex, keywords })
+    box.classList.remove('hidden')
+    if (native && typeof native.dryRunTriggerRegex === 'function') {
+      try {
+        const res = JSON.parse(native.dryRunTriggerRegex(payload, 50) || '{}')
+        if (!res.ok || res.valid === false) {
+          box.innerHTML = `<span style="color:var(--danger)">校验失败：${esc(res.error || '正则语法非法或超长')}</span>`
+        } else {
+          const samples = Array.isArray(res.sampleMatches) ? res.sampleMatches.slice(0, 5) : []
+          box.innerHTML = `<div>近 50 条日志命中 <strong>${res.matchCount || 0}</strong> 条</div>` +
+            (samples.length ? samples.map(s => `<div>• ${esc(s)}</div>`).join('') : '<div>（当前无命中样例）</div>')
+        }
+      } catch (e) {
+        box.textContent = '干测异常：' + String(e)
+      }
+      return
+    }
+    const lines = (mcState.terminal || []).slice(-50).map(e => e.text || '')
+    let matched = []
+    if (regex) {
+      try {
+        const re = new RegExp(regex, 'i')
+        matched = lines.filter(l => re.test(l))
+      } catch (e) {
+        box.innerHTML = `<span style="color:var(--danger)">正则语法错误：${esc(e.message)}</span>`
+        return
+      }
+    } else if (keywords.length) {
+      matched = lines.filter(l => keywords.some(k => l.toLowerCase().includes(k.toLowerCase())))
+    }
+    box.innerHTML = `<div>近 ${lines.length} 条日志命中 <strong>${matched.length}</strong> 条</div>` +
+      matched.slice(0, 5).map(s => `<div>• ${esc(s)}</div>`).join('')
+  })
+
+  $('aiMemCatTabs').addEventListener('click', (ev) => {
+    const btn = ev.target.closest('[data-memcat]')
+    if (!btn) return
+    aiMemCat = btn.dataset.memcat || ''
+    document.querySelectorAll('#aiMemCatTabs [data-memcat]').forEach(b => b.classList.toggle('active', b === btn))
+    $('aiMemSearchInput').value = ''
+    renderAiMemories()
+  })
+  $('btnAiMemSearch').addEventListener('click', () => {
+    const q = $('aiMemSearchInput').value.trim()
+    renderAiMemories(searchMemoriesApi(q, 20))
+  })
+  $('btnAiMemAdd').addEventListener('click', () => {
+    const f = $('aiMemoryForm')
+    f.reset()
+    f.id.value = ''
+    openSheet('aiMemorySheet')
+  })
+  $('btnAiMemClear').addEventListener('click', () => {
+    if (clearMemoriesApi()) {
+      renderAiMemories()
+      toast('已清空当前服务器记忆')
+    }
+  })
+  $('aiMemoryForm').addEventListener('submit', (ev) => {
+    ev.preventDefault()
+    const f = ev.target
+    const saved = upsertMemoryApi({
+      id: f.id.value.trim() || undefined,
+      category: f.category.value,
+      tags: f.tags.value.trim(),
+      content: f.content.value.trim()
+    })
+    if (saved) {
+      closeSheet('aiMemorySheet')
+      renderAiMemories()
+      toast('记忆已保存（凭据已自动脱敏）')
+    }
+  })
+  $('aiMemoryList').addEventListener('click', (ev) => {
+    const delBtn = ev.target.closest('[data-mem-del]')
+    if (delBtn) {
+      deleteMemoryApi(delBtn.dataset.memDel)
+      renderAiMemories()
+      toast('已删除记忆')
+      return
+    }
+    const editBtn = ev.target.closest('[data-mem-edit]')
+    if (editBtn) {
+      const item = fetchMemoriesList('').find(x => String(x.id) === String(editBtn.dataset.memEdit))
+      if (!item) return
+      const f = $('aiMemoryForm')
+      f.id.value = item.id || ''
+      f.category.value = item.category || 'playbook'
+      f.tags.value = item.tags || ''
+      f.content.value = item.content || ''
+      openSheet('aiMemorySheet')
+    }
+  })
+
+  $('aiAgentFeed').addEventListener('click', (ev) => {
+    const saveBtn = ev.target.closest('[data-save-mem]')
+    if (!saveBtn) return
+    const f = $('aiMemoryForm')
+    f.reset()
+    f.id.value = ''
+    f.category.value = 'playbook'
+    f.content.value = saveBtn.dataset.saveMem || ''
+    openSheet('aiMemorySheet')
+  })
+
+  $('btnRefreshWakeQueue').addEventListener('click', () => refreshPendingAiActions())
+  $('btnClearWakeLog').addEventListener('click', () => {
+    aiWakeLogs = []
+    renderAiWakeLog()
+  })
+  $('aiPendingList').addEventListener('click', (ev) => {
+    const appBtn = ev.target.closest('[data-pending-approve]')
+    const rejBtn = ev.target.closest('[data-pending-reject]')
+    const id = appBtn ? appBtn.dataset.pendingApprove : (rejBtn ? rejBtn.dataset.pendingReject : '')
+    if (!id) return
+    const approve = !!appBtn
+    if (native && typeof native.resolvePendingAiAction === 'function') {
+      try {
+        const res = JSON.parse(native.resolvePendingAiAction(id, approve) || '{}')
+        toast(approve
+          ? (res.executed ? `已执行高危指令：${res.command || ''}` : `执行失败：${res.error || '未知错误'}`)
+          : '已取消该高危指令', approve && !res.executed)
+      } catch (e) {
+        toast('审批操作失败：' + String(e), true)
+      }
+    } else {
+      aiPendingActions = aiPendingActions.filter(x => x.id !== id)
+      toast(approve ? '浏览器预览模式：已模拟批准高危指令' : '已取消该高危指令')
+    }
+    refreshPendingAiActions()
+  })
+}
+
 applyTheme(prefs.theme)
 applyTouchPixelIcons()
 bindEvents()
 bindAiEvents()
+bindV120AiEvents()
+refreshPendingAiActions()
 syncAiUi()
 renderAiTriggers()
 applyTermQuickBar()

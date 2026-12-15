@@ -13,6 +13,7 @@ import android.os.Build;
 import com.blockpanel.app.MainActivity;
 import com.blockpanel.app.R;
 
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -24,13 +25,21 @@ public final class PlayerNotificationHelper {
     public static final String CHANNEL_PLAYER_JOIN = "blockpanel_player_join";
     public static final String CHANNEL_KEYWORD_ALERT = "blockpanel_keyword_alert";
     public static final String CHANNEL_CREATIVE_ALERT = "blockpanel_creative_alert";
+    public static final String CHANNEL_AI_CONFIRM = "blockpanel_ai_confirm";
+    public static final String CHANNEL_AI_ALERT = "blockpanel_ai_alert";
     public static final int FOREGROUND_NOTIF_ID = 1001;
     private static final String GROUP_PLAYER_JOIN = "com.blockpanel.app.PLAYER_JOIN";
     private static final String GROUP_KEYWORD_ALERT = "com.blockpanel.app.KEYWORD_ALERT";
     private static final String GROUP_CREATIVE_ALERT = "com.blockpanel.app.CREATIVE_ALERT";
+    private static final String GROUP_AI_CONFIRM = "com.blockpanel.app.AI_CONFIRM";
+    private static final String GROUP_AI_ALERT = "com.blockpanel.app.AI_ALERT";
+    private static final long AI_ALERT_MIN_INTERVAL_MS = 30_000L;
+    private static final ConcurrentHashMap<String, Long> AI_ALERT_LAST_MS = new ConcurrentHashMap<>();
     private static final AtomicInteger JOIN_SEQ = new AtomicInteger(0);
     private static final AtomicInteger KEYWORD_SEQ = new AtomicInteger(0);
     private static final AtomicInteger CREATIVE_SEQ = new AtomicInteger(0);
+    private static final AtomicInteger AI_CONFIRM_SEQ = new AtomicInteger(0);
+    private static final AtomicInteger AI_ALERT_SEQ = new AtomicInteger(0);
 
     private PlayerNotificationHelper() {}
 
@@ -79,6 +88,25 @@ public final class PlayerNotificationHelper {
         cr.setShowBadge(true);
         cr.enableVibration(true);
         nm.createNotificationChannel(cr);
+
+        NotificationChannel ai = new NotificationChannel(
+                CHANNEL_AI_CONFIRM,
+                "AI 高危指令确认",
+                NotificationManager.IMPORTANCE_HIGH
+        );
+        ai.setDescription("后台 AI 触发器拟执行高危指令时发送高优先级确认通知");
+        ai.setShowBadge(true);
+        ai.enableVibration(true);
+        nm.createNotificationChannel(ai);
+
+        NotificationChannel aiAlert = new NotificationChannel(
+                CHANNEL_AI_ALERT,
+                "AI 主动提醒",
+                NotificationManager.IMPORTANCE_DEFAULT
+        );
+        aiAlert.setDescription("后台 AI 触发器在需要时主动推送的常规状态或异常提醒");
+        aiAlert.setShowBadge(true);
+        nm.createNotificationChannel(aiAlert);
     }
 
     public static boolean isNotificationPermissionGranted(Context ctx) {
@@ -244,6 +272,107 @@ public final class PlayerNotificationHelper {
         if (Build.VERSION.SDK_INT < 26) {
             b.setPriority(Notification.PRIORITY_HIGH);
             b.setDefaults(Notification.DEFAULT_ALL);
+        }
+        nm.notify(nid, b.build());
+        return true;
+    }
+
+    @SuppressWarnings("deprecation")
+    public static boolean notifyAiPendingConfirm(
+            Context ctx,
+            String serverName,
+            String triggerName,
+            String command,
+            String reason
+    ) {
+        if (!isNotificationPermissionGranted(ctx)) return false;
+        ensureChannels(ctx);
+        NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) return false;
+
+        String srv = (serverName == null || serverName.trim().isEmpty()) ? "Minecraft 服务器" : serverName.trim();
+        String trg = (triggerName == null || triggerName.trim().isEmpty()) ? "后台触发器" : triggerName.trim();
+        String title = "AI 高危指令待确认 · " + srv;
+        String body = "[" + trg + "] 拟执行：" + command + (reason != null && !reason.isEmpty() ? "\n原因：" + reason : "");
+
+        Notification.Builder b = (Build.VERSION.SDK_INT >= 26)
+                ? new Notification.Builder(ctx, CHANNEL_AI_CONFIRM)
+                : new Notification.Builder(ctx);
+
+        int nid = 5000 + (AI_CONFIRM_SEQ.incrementAndGet() % 30);
+        b.setSmallIcon(R.drawable.ic_stat_blockpanel)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setStyle(new Notification.BigTextStyle().bigText(body))
+                .setAutoCancel(true)
+                .setGroup(GROUP_AI_CONFIRM)
+                .setWhen(System.currentTimeMillis())
+                .setShowWhen(true)
+                .setContentIntent(openAppPendingIntent(ctx, "terminal", nid));
+
+        if (Build.VERSION.SDK_INT < 26) {
+            b.setPriority(Notification.PRIORITY_HIGH);
+            b.setDefaults(Notification.DEFAULT_ALL);
+        }
+        nm.notify(nid, b.build());
+        return true;
+    }
+
+    public static boolean notifyAiAlert(Context ctx, String title, String body, boolean urgent) {
+        return notifyAiAlert(ctx, "", title, body, urgent);
+    }
+
+    @SuppressWarnings("deprecation")
+    public static boolean notifyAiAlert(
+            Context ctx,
+            String serverName,
+            String title,
+            String body,
+            boolean urgent
+    ) {
+        if (!isNotificationPermissionGranted(ctx)) return false;
+        ensureChannels(ctx);
+        NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) return false;
+
+        String srvKey = (serverName == null || serverName.trim().isEmpty()) ? "_default" : serverName.trim();
+        long now = System.currentTimeMillis();
+        if (!urgent) {
+            Long prev = AI_ALERT_LAST_MS.get(srvKey);
+            if (prev != null && (now - prev) < AI_ALERT_MIN_INTERVAL_MS) {
+                return false;
+            }
+            AI_ALERT_LAST_MS.put(srvKey, now);
+        }
+
+        String safeTitle = (title == null || title.trim().isEmpty())
+                ? ("AI 主动提醒" + ("_default".equals(srvKey) ? "" : " · " + srvKey))
+                : title.trim();
+        String safeBody = body != null ? body.trim() : "";
+
+        String channel = urgent ? CHANNEL_AI_CONFIRM : CHANNEL_AI_ALERT;
+        Notification.Builder b = (Build.VERSION.SDK_INT >= 26)
+                ? new Notification.Builder(ctx, channel)
+                : new Notification.Builder(ctx);
+
+        int nid = 6000 + (AI_ALERT_SEQ.incrementAndGet() % 30);
+        b.setSmallIcon(R.drawable.ic_stat_blockpanel)
+                .setContentTitle(safeTitle)
+                .setContentText(safeBody)
+                .setStyle(new Notification.BigTextStyle().bigText(safeBody))
+                .setAutoCancel(true)
+                .setGroup(urgent ? GROUP_AI_CONFIRM : GROUP_AI_ALERT)
+                .setWhen(now)
+                .setShowWhen(true)
+                .setContentIntent(openAppPendingIntent(ctx, "terminal", nid));
+
+        if (Build.VERSION.SDK_INT < 26) {
+            if (urgent) {
+                b.setPriority(Notification.PRIORITY_HIGH);
+                b.setDefaults(Notification.DEFAULT_ALL);
+            } else {
+                b.setPriority(Notification.PRIORITY_DEFAULT);
+            }
         }
         nm.notify(nid, b.build());
         return true;

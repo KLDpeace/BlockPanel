@@ -3,6 +3,8 @@ package com.blockpanel.app;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import com.blockpanel.app.ai.AiMemoryStore;
+import com.blockpanel.app.ai.BackgroundAiWakeEngine;
 import com.blockpanel.app.keepalive.KeepAliveConfig;
 import com.blockpanel.app.keepalive.KeepAliveManager;
 import com.blockpanel.app.keepalive.McKeepAliveService;
@@ -39,12 +41,16 @@ public final class McSessionHolder implements McControllerClient.Listener {
     public interface UiCallback extends McControllerClient.Listener {
         void onKeywordMatched(String keyword, String text);
         void onCreativeRecorded(Map<String, Object> record);
+        void onAiWakeLog(Map<String, Object> log);
+        void onAiPendingConfirm(Map<String, Object> pending);
     }
 
     private static volatile McSessionHolder INSTANCE;
 
     private final Context appContext;
     private final McControllerClient mcClient;
+    private final AiMemoryStore memoryStore;
+    private final BackgroundAiWakeEngine aiWakeEngine;
     private final ExecutorService persistPool = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "bp-persist");
         t.setDaemon(true);
@@ -64,6 +70,7 @@ public final class McSessionHolder implements McControllerClient.Listener {
         this.activeServerName = KeepAliveConfig.getServerName(appContext);
         this.chatHistoryFile = new File(appContext.getFilesDir(), "chat_history.json");
         this.creativeLogFile = new File(appContext.getFilesDir(), "creative_log.json");
+        this.memoryStore = new AiMemoryStore(appContext);
         try {
             String protoJson = readAssetText(appContext, "protocol_map.json");
             ProtocolMap protocolMap = new ProtocolMap(protoJson);
@@ -71,6 +78,34 @@ public final class McSessionHolder implements McControllerClient.Listener {
         } catch (Exception e) {
             throw new RuntimeException("Failed to load protocol_map.json", e);
         }
+        this.aiWakeEngine = new BackgroundAiWakeEngine(appContext, memoryStore, new BackgroundAiWakeEngine.Host() {
+            @Override
+            public Map<String, Object> getMcSnapshot() {
+                return mcClient.getSnapshot();
+            }
+
+            @Override
+            public Map<String, Object> execCommand(String command, int timeoutMs) {
+                return mcClient.execCommand(command, timeoutMs);
+            }
+
+            @Override
+            public String getActiveServerName() {
+                return activeServerName;
+            }
+
+            @Override
+            public void onAiWakeLog(Map<String, Object> log) {
+                UiCallback ui = uiListener;
+                if (ui != null) ui.onAiWakeLog(log);
+            }
+
+            @Override
+            public void onAiPendingConfirm(Map<String, Object> pending) {
+                UiCallback ui = uiListener;
+                if (ui != null) ui.onAiPendingConfirm(pending);
+            }
+        });
         loadPersistedChatHistory();
         loadPersistedCreativeLog();
     }
@@ -96,6 +131,14 @@ public final class McSessionHolder implements McControllerClient.Listener {
 
     public String getActiveServerName() {
         return activeServerName;
+    }
+
+    public AiMemoryStore getMemoryStore() {
+        return memoryStore;
+    }
+
+    public BackgroundAiWakeEngine getAiWakeEngine() {
+        return aiWakeEngine;
     }
 
     public Map<String, Object> getSnapshot() {
@@ -307,6 +350,11 @@ public final class McSessionHolder implements McControllerClient.Listener {
         }
 
         saveChatHistoryAsync();
+
+        // 接入后台三级 AI 日志唤醒引擎（息屏/退后台时由保活 Service 维持运行）
+        if (aiWakeEngine != null) {
+            aiWakeEngine.onTerminalLine(entry);
+        }
 
         UiCallback ui = this.uiListener;
         if (ui != null) {

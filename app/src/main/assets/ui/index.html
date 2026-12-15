@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN" data-theme="matcha">
+<html lang="zh-CN" data-theme="f1">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
@@ -8,7 +8,7 @@
 </head>
 <body>
   <div class="app">
-    <!-- 顶部栏（组件 1：方案 B 修订版 — 隐藏地址可选开启，延迟/红× 紧跟服务器名） -->
+    <!-- 顶部栏 -->
     <header class="topbar">
       <div class="top-left">
         <div class="top-title-row">
@@ -35,23 +35,31 @@
         <span class="top-meta mono" id="topPlayersCount">0 / 0</span>
       </div>
       <div class="top-right hidden" id="topRightSettings">
-        <span class="top-meta mono">v1.18.0</span>
+        <span class="top-meta mono">v1.20.0</span>
+      </div>
+      <div class="top-right hidden" id="topRightAi">
+        <span class="ka-pill mono" id="aiModelBadge">未配置</span>
+        <button type="button" class="top-act hidden" id="btnAiStop">停止</button>
       </div>
     </header>
 
     <!-- 主内容区 -->
     <main class="pages">
-      <!-- 1. 概览页（组件 2：方案 A 数据主导型） -->
+      <!-- 1. 概览页（OLED/LCD 遥测屏 + 瑞士矩阵 + 硬件按键） -->
       <section class="page active" id="page-home">
         <div class="home-hero">
-          <div class="hero-top">
-            <div>
-              <div class="cap-label">当前在线玩家</div>
-              <div class="big-num mono"><span id="statOnline">0</span><span class="big-max"> / <span id="statMax">0</span></span></div>
+          <div class="tele-bezel">
+            <div class="tele-screen">
+              <div class="hero-top">
+                <div>
+                  <div class="cap-label">ONLINE PLAYERS</div>
+                  <div class="big-num mono"><span id="statOnline">0</span><span class="big-max"> / <span id="statMax">0</span></span></div>
+                </div>
+                <div class="hero-state-tag" id="heroStateTag">未连接</div>
+              </div>
+              <div class="cap-bar"><div class="cap-fill" id="capFill"></div></div>
             </div>
-            <div class="hero-state-tag" id="heroStateTag">未连接</div>
           </div>
-          <div class="cap-bar"><div class="cap-fill" id="capFill"></div></div>
 
           <div class="kv-grid">
             <div class="kv-cell">
@@ -74,9 +82,10 @@
           <div class="inline-err hidden" id="heroError"></div>
 
           <div class="home-actions">
-            <button type="button" class="btn btn-primary flex-2" id="btnConnectToggle">连接服务器</button>
-            <button type="button" class="btn btn-ghost flex-1" id="btnControlSelf">3D 操控</button>
-            <button type="button" class="btn btn-ghost flex-1" id="btnQuickPing">Ping</button>
+            <button type="button" class="btn btn-primary" id="btnConnectToggle">连接服务器</button>
+            <button type="button" class="btn btn-ghost" id="btnControlSelf">3D 操控</button>
+            <button type="button" class="btn btn-ghost" id="btnOpenAiPage">AI 终端<span class="ai-pending-dot hidden" id="homeAiPendingBadge">0</span></button>
+            <button type="button" class="btn btn-ghost" id="btnQuickPing">Ping</button>
           </div>
         </div>
 
@@ -102,7 +111,7 @@
         </div>
       </section>
 
-      <!-- 2. 玩家终端（组件 3：方案 A 纯净色条流 + 可收起快捷栏） -->
+      <!-- 2. 玩家终端（纯净色条流 + 可收起快捷栏） -->
       <section class="page" id="page-terminal">
         <div class="term-well mono" id="termWell">
           <div class="empty-tip">连接服务器后可在此执行命令或发言，服务端返回将实时以左侧色条流显示。</div>
@@ -126,7 +135,7 @@
         </form>
       </section>
 
-      <!-- 3. 预设面板（组件 4：方案 A 分段选择器实时同步 + 瑞士列表） -->
+      <!-- 3. 预设面板（分段选择器实时同步 + 瑞士列表） -->
       <section class="page" id="page-presets">
         <div class="sec-wrap hidden" id="authmePresetBlock">
           <div class="sec-head"><span>AuthMe 快捷验证</span></div>
@@ -196,7 +205,7 @@
         </div>
       </section>
 
-      <!-- 4. 在线玩家（组件 5：方案 B 零弹窗行内展开手风琴） -->
+      <!-- 4. 在线玩家（零弹窗行内展开手风琴） -->
       <section class="page" id="page-players">
         <div class="search-bar">
           <input type="text" id="playerSearch" placeholder="搜索在线玩家名..." autocomplete="off" />
@@ -206,11 +215,12 @@
         </div>
       </section>
 
-      <!-- 5. 设置页（组件 6：方案 C 双子标签 — 服务器配置 / 通用与显示） -->
+      <!-- 5. 设置页（三子标签：服务器配置 / 通用与显示 / AI） -->
       <section class="page" id="page-settings">
         <div class="sub-tabs" id="settingsSubTabs">
           <button type="button" class="sub-tab active" data-sub="server">服务器配置</button>
           <button type="button" class="sub-tab" data-sub="general">通用与显示</button>
+          <button type="button" class="sub-tab" data-sub="ai">AI</button>
         </div>
 
         <!-- 子标签 1：服务器配置 -->
@@ -264,30 +274,38 @@
           </form>
         </div>
 
-        <!-- 子标签 2：通用与显示（含 5 套纸感主题 + 显示地址开关） -->
+        <!-- 子标签 2：通用与显示（4 套工业皮肤 + 保活与通知） -->
         <div class="sub-pane hidden" id="sub-general">
           <div class="sec-wrap">
-            <div class="sec-head"><span>界面配色</span></div>
+            <div class="sec-head"><span>工业皮肤（纯 CSS 变量零闪烁）</span></div>
             <div class="theme-grid" id="themeGrid">
-              <button type="button" class="theme-card" data-theme-pick="matcha">
-                <span class="theme-dot" style="background:#8FAE7B;border-color:#E3DCC8"></span>
-                <span class="theme-name">抹茶纸感</span>
+              <button type="button" class="theme-card" data-theme-pick="f1">
+                <span class="theme-dot" style="background:#FF4F17;border-color:#CFCBC2"></span>
+                <span class="theme-info">
+                  <span class="theme-name">工程合成器</span>
+                  <span class="theme-sub">F1 · TE Field</span>
+                </span>
               </button>
-              <button type="button" class="theme-card" data-theme-pick="sakura">
-                <span class="theme-dot" style="background:#F2A0B5;border-color:#F5DCE3"></span>
-                <span class="theme-name">樱花粉</span>
+              <button type="button" class="theme-card" data-theme-pick="f3">
+                <span class="theme-dot" style="background:#A3264B;border-color:#26282B"></span>
+                <span class="theme-info">
+                  <span class="theme-name">高精像素掌机</span>
+                  <span class="theme-sub">F3 · DMG Pixel</span>
+                </span>
               </button>
-              <button type="button" class="theme-card" data-theme-pick="honey">
-                <span class="theme-dot" style="background:#E9B44C;border-color:#F0E0BC"></span>
-                <span class="theme-name">蜂蜜奶油</span>
+              <button type="button" class="theme-card" data-theme-pick="f4">
+                <span class="theme-dot" style="background:#111111;border-color:#111111"></span>
+                <span class="theme-info">
+                  <span class="theme-name">墨水战术本</span>
+                  <span class="theme-sub">F4 · E-Ink Sheet</span>
+                </span>
               </button>
-              <button type="button" class="theme-card" data-theme-pick="mint">
-                <span class="theme-dot" style="background:#7FBF9E;border-color:#D8EBDF"></span>
-                <span class="theme-name">薄荷莫奈</span>
-              </button>
-              <button type="button" class="theme-card" data-theme-pick="strawberry">
-                <span class="theme-dot" style="background:#F49AC1;border-color:#F6DDE8"></span>
-                <span class="theme-name">草莓牛奶</span>
+              <button type="button" class="theme-card" data-theme-pick="f5">
+                <span class="theme-dot" style="background:#D4A72C;border-color:#3B423A"></span>
+                <span class="theme-info">
+                  <span class="theme-name">军工夜战终端</span>
+                  <span class="theme-sub">F5 · Rugged Ops</span>
+                </span>
               </button>
             </div>
           </div>
@@ -326,7 +344,7 @@
               <div class="toggle-row" id="swAutoJump">
                 <div>
                   <div class="toggle-title">3D 操控自动跳跃</div>
-                  <div class="toggle-sub">前进遇到 1 格台阶且上方无遮挡时自动起跳（参考基岩版/网页 MC）</div>
+                  <div class="toggle-sub">前进遇到 1 格台阶且上方无遮挡时自动起跳</div>
                 </div>
                 <span class="sw"></span>
               </div>
@@ -453,6 +471,11 @@
             </div>
           </div>
 
+          <div class="about-foot mono">BlockPanel v1.20.0 · MIT License</div>
+        </div>
+
+        <!-- 子标签 3：AI 配置、主动通知与后台三级唤醒触发器 -->
+        <div class="sub-pane hidden" id="sub-ai">
           <div class="sec-wrap" id="secAiConfig">
             <div class="sec-head">
               <span>终端 AI 助手配置</span>
@@ -477,10 +500,14 @@
                   <input type="password" name="apiKey" class="mono" placeholder="sk-..." autocomplete="off" />
                 </div>
                 <div class="field">
-                  <label>模型名称（Model）</label>
+                  <label>L3 主模型名称（Model）</label>
                   <input type="text" name="model" class="mono" placeholder="deepseek-chat" required />
                 </div>
-                <div class="ai-cfg-tip">安全保护：涉及 /stop、/ban-ip、/deop 等高危指令时，即使开启自动执行也会强制按钮二次确认；127.0.0.1 回环封禁防护同样生效。</div>
+                <div class="field">
+                  <label>L2 路由轻模型（可选，留空回退主模型）</label>
+                  <input type="text" name="routerModel" class="mono" placeholder="例如：gpt-4o-mini / qwen-turbo（省 Token）" />
+                </div>
+                <div class="ai-cfg-tip">安全保护：涉及 /stop、/ban-ip、/deop 等高危指令时，即使开启自动执行也会强制红钮二次确认；127.0.0.1 回环封禁防护始终锁定。</div>
                 <div class="form-actions">
                   <button type="button" class="btn btn-ghost flex-1" id="btnAiTest">测试连通</button>
                   <button type="submit" class="btn btn-primary flex-2">保存配置</button>
@@ -489,15 +516,36 @@
             </div>
           </div>
 
+          <div class="sec-wrap">
+            <div class="sec-head"><span>AI 按需主动通知（v1.20.0）</span></div>
+            <div class="list-card">
+              <div class="toggle-row" id="swAiNotifyEnabled">
+                <div>
+                  <div class="toggle-title">允许 AI 按需推送系统通知</div>
+                  <div class="toggle-sub">开启后 L3 模型可在异常/重要事件时主动提醒（单服 30s 限频，不影响高危待确认强制推送）</div>
+                </div>
+                <span class="sw"></span>
+              </div>
+              <button type="button" class="list-row" id="btnTestAiNotify">
+                <span>发送 AI 主动通知测试</span>
+                <span class="row-cmd">立即测试</span>
+              </button>
+              <button type="button" class="list-row" id="btnGoAiPageFromSettings">
+                <span>进入 AI 终端（对话 / 记忆库 / 唤醒队列）</span>
+                <span class="row-cmd">打开</span>
+              </button>
+            </div>
+          </div>
+
           <div class="sec-wrap" id="secAiTriggers">
             <div class="sec-head">
-              <span>Agent 自动触发器</span>
+              <span>Agent 自动触发器（支持后台三级唤醒）</span>
               <div class="trg-head-acts">
                 <button type="button" class="ai-auto-pill on" id="btnAiTriggersMaster">总开关：开</button>
                 <button type="button" class="link-btn" id="btnAddAiTrigger">+ 新建</button>
               </div>
             </div>
-            <div class="ai-presets" id="aiTriggerTemplates" style="margin-bottom:8px">
+            <div class="ai-presets" id="aiTriggerTemplates" style="margin-bottom:4px">
               <button type="button" class="chip" data-trgtpl="join_welcome">+ 进服欢迎</button>
               <button type="button" class="chip" data-trgtpl="creative_guard">+ 开创处理</button>
               <button type="button" class="chip" data-trgtpl="chat_help">+ 聊天求助</button>
@@ -507,32 +555,125 @@
               <div class="empty-tip" style="padding:18px">暂无触发器。点击「+ 新建」或上方模板，配置满足条件时自动唤醒 Agent 执行操作。</div>
             </div>
           </div>
+        </div>
+      </section>
 
-          <div class="about-foot mono">BlockPanel v1.18.0 · MIT License</div>
+      <!-- 6. 独立 AI 终端子页面（从概览/终端进入，含 对话与诊断 / 记忆库 / 唤醒队列） -->
+      <section class="page" id="page-ai">
+        <div class="ai-page-head">
+          <div class="ai-page-left">
+            <button type="button" class="top-act" id="btnAiBack">← 返回</button>
+            <span class="ai-page-title">AI 终端</span>
+          </div>
+          <div class="sheet-head-acts">
+            <button type="button" class="top-act" id="btnAiOpenSettings">配置</button>
+          </div>
+        </div>
+
+        <div class="sub-tabs" id="aiSubTabs">
+          <button type="button" class="sub-tab active" data-aisub="agent">Agent 对话</button>
+          <button type="button" class="sub-tab" data-aisub="diag">报错诊断</button>
+          <button type="button" class="sub-tab" data-aisub="memory">记忆库</button>
+        </div>
+
+        <!-- 快捷切换条：查看后台高危待确认 & 唤醒追踪 -->
+        <div class="ai-toolbar">
+          <button type="button" class="ai-auto-pill on" id="btnAiAutoExec">自动执行：开</button>
+          <div class="trg-head-acts">
+            <button type="button" class="top-act" id="btnAiTabWake">唤醒队列 <em class="mono" id="aiWakePendingCount">0</em></button>
+            <button type="button" class="top-act" id="btnAiClearAgent">清空对话</button>
+          </div>
+        </div>
+
+        <!-- AI 面板 1：自然语言 Agent -->
+        <div class="ai-pane" id="ai-pane-agent">
+          <div class="ai-presets" id="aiQuickPrompts">
+            <button type="button" class="chip" data-aiprompt="把天气改成晴天，时间设为白天">晴天+白天</button>
+            <button type="button" class="chip" data-aiprompt="查一下服务器在线人数和TPS，然后总结告诉我">查人数与TPS</button>
+            <button type="button" class="chip" data-aiprompt="把所有玩家都切回生存模式并保存世界">全员切生存</button>
+            <button type="button" class="chip" data-aiprompt="给我一组钻石和一把钻石镐">给钻石+镐</button>
+          </div>
+          <div class="ai-feed" id="aiAgentFeed">
+            <div class="empty-tip">直接说人话（如「把天气改晴并给我一组火把」），AI 会结合当前版本、本地记忆库与回执自动拆解并执行指令。</div>
+          </div>
+          <form class="ai-input-bar" id="aiAgentForm">
+            <input type="text" id="aiAgentInput" placeholder="输入自然语言需求，AI 自动执行指令..." autocomplete="off" />
+            <button type="submit" class="btn btn-primary btn-sm" id="btnAiAgentSend">执行</button>
+          </form>
+        </div>
+
+        <!-- AI 面板 2：报错诊断 -->
+        <div class="ai-pane hidden" id="ai-pane-diag">
+          <div class="ai-diag-bar">
+            <div class="ai-diag-target mono" id="aiDiagTarget">自动抓取最近终端日志与报错</div>
+            <button type="button" class="btn btn-primary btn-sm" id="btnAiRunDiag">开始分析</button>
+          </div>
+          <div class="ai-feed" id="aiDiagResult">
+            <div class="empty-tip">点击「开始分析」自动诊断最近终端报错，或在终端日志中直接点击报错行右侧的「AI诊断」按钮进行精准分析。</div>
+          </div>
+        </div>
+
+        <!-- AI 面板 3：本地 SQLite + FTS5 记忆库（v1.19.0） -->
+        <div class="ai-pane hidden" id="ai-pane-memory">
+          <div class="mem-bar">
+            <input type="text" id="aiMemSearchInput" placeholder="搜索当前服务器记忆（FTS5 关键词）..." autocomplete="off" />
+            <button type="button" class="btn btn-primary btn-sm" id="btnAiMemSearch">检索</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btnAiMemAdd">+ 新增</button>
+          </div>
+          <div class="mem-filter-row">
+            <div class="ai-presets" id="aiMemCatTabs">
+              <button type="button" class="chip active" data-memcat="">全部</button>
+              <button type="button" class="chip" data-memcat="core">核心 core</button>
+              <button type="button" class="chip" data-memcat="playbook">经验 playbook</button>
+              <button type="button" class="chip" data-memcat="summary">摘要 summary</button>
+            </div>
+            <button type="button" class="trg-mini-btn danger" id="btnAiMemClear">清空本服</button>
+          </div>
+          <div class="ai-feed" id="aiMemoryList">
+            <div class="empty-tip">当前服务器暂无长期记忆。点击「+ 新增」或在对聊中点「存记忆」，写入规则与排错经验（按服务器严格隔离并自动脱敏凭据）。</div>
+          </div>
+        </div>
+
+        <!-- AI 面板 4：后台唤醒队列与高危审批（v1.19.0 / v1.20.0） -->
+        <div class="ai-pane hidden" id="ai-pane-wake">
+          <div class="sec-head">
+            <span>高危指令待人工确认</span>
+            <button type="button" class="link-btn" id="btnRefreshWakeQueue">刷新队列</button>
+          </div>
+          <div id="aiPendingList" class="ai-cmd-list">
+            <div class="empty-tip" style="padding:14px">暂无待确认的高危指令。</div>
+          </div>
+          <div class="sec-head" style="margin-top:4px">
+            <span>后台三级唤醒追踪（L1 正则 → L2 轻模型 → L3 主模型）</span>
+            <button type="button" class="link-btn" id="btnClearWakeLog">清日志</button>
+          </div>
+          <div class="ai-feed" id="aiWakeLog">
+            <div class="empty-tip">后台触发器运行时，L1/L2/L3 判定日志将实时显示在此。</div>
+          </div>
         </div>
       </section>
     </main>
 
-    <!-- 5 栏底部导航（组件 1：方案 B，设置移至底栏） -->
+    <!-- 5 栏底部导航（硬件底座） -->
     <nav class="tabbar" role="tablist">
       <button type="button" class="tab-item active" data-page="home">
-        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5"/></svg>
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="3" width="7.5" height="7.5" rx="1.2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.2"/></svg>
         <span>概览</span>
       </button>
       <button type="button" class="tab-item" data-page="terminal">
-        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
         <span>终端</span>
       </button>
       <button type="button" class="tab-item" data-page="presets">
-        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
         <span>预设</span>
       </button>
       <button type="button" class="tab-item" data-page="players">
-        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
         <span>玩家 <em class="tab-badge mono" id="tabPlayerBadge">0</em></span>
       </button>
       <button type="button" class="tab-item" data-page="settings">
-        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l-.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
         <span>设置</span>
       </button>
     </nav>
@@ -579,7 +720,7 @@
     </div>
   </div>
 
-  <!-- 3D 玩家视角与角色操控（32x32 原版风贴图 · 生物模型 · 参考 MC HUD） -->
+  <!-- 3D 玩家视角与角色操控（原生 OpenGL ES 2.0 透明穿透 + 经典 MC HUD） -->
   <div class="sheet-backdrop hidden" id="pov3dSheet">
     <div class="sheet sheet-pov">
       <div class="sheet-head">
@@ -608,7 +749,7 @@
           <button type="button" class="pov-fs-btn" id="btnFsClose">✕</button>
         </div>
 
-        <!-- 基岩版风格左下角十字方向键（中心潜行切换 + 斜向滑行 + 双击前进疾跑） -->
+        <!-- 基岩版风格左下角十字方向键（底层 360° 模拟摇杆） -->
         <div class="mc-touch-left hidden" id="mcTouchLeft">
           <button type="button" class="mc-tbtn mc-diag mc-ul" data-dpad="ul">↖</button>
           <button type="button" class="mc-tbtn mc-up" data-dpad="up">▲</button>
@@ -618,13 +759,13 @@
           <button type="button" class="mc-tbtn mc-right" data-dpad="right">▶</button>
           <button type="button" class="mc-tbtn mc-down" data-dpad="down">▼</button>
         </div>
-        <!-- 基岩版风格右下角跳跃/双击飞行控制（点屏幕任意位置=放置/使用，长按任意位置=破坏/攻击） -->
+        <!-- 基岩版风格右下角跳跃/飞行控制 -->
         <div class="mc-touch-right hidden" id="mcTouchRight">
           <button type="button" class="mc-tbtn mc-jump-btn" id="btnMcJump">▲</button>
           <button type="button" class="mc-tbtn mc-fly-down hidden" id="btnMcFlyDown">▼</button>
         </div>
 
-        <!-- 参考大肥鱼MC drawHUD 风格的生命/饥饿/经验/快捷栏 -->
+        <!-- MC 生命/饥饿/经验/快捷栏 HUD -->
         <div class="mc-hud-bottom" id="mcHudBottom">
           <div class="mc-item-tip hidden" id="mcItemTip"></div>
           <div class="mc-status-bars" id="mcStatusBars">
@@ -652,7 +793,7 @@
     </div>
   </div>
 
-  <!-- MC 经典风格背包 / 创造物品栏弹窗（参考大肥鱼MC CreativeScreen + CraftingScreen） -->
+  <!-- MC 经典风格背包 / 创造物品栏弹窗（完整 10+2 分类标签） -->
   <div class="sheet-backdrop hidden" id="inventorySheet">
     <div class="sheet mc-inv-sheet">
       <div class="mc-inv-win">
@@ -661,7 +802,6 @@
           <button type="button" class="mc-inv-close" data-close="inventorySheet">✕</button>
         </div>
 
-        <!-- 创造模式完整 10+2 分类标签栏（完全复刻原版/网页版 CreativeScreen：上排6+下排6） -->
         <div class="mc-cr-tabs hidden" id="mcCreativeTabs">
           <button type="button" class="mc-cr-tab active" data-crtab="0">建筑</button>
           <button type="button" class="mc-cr-tab" data-crtab="1">染色</button>
@@ -677,7 +817,6 @@
           <button type="button" class="mc-cr-tab" data-crtab="inv">背包</button>
         </div>
 
-        <!-- 创造模式物品目录区 -->
         <div class="hidden" id="mcCreativeBody">
           <div class="mc-cr-search-wrap hidden" id="mcCrSearchWrap">
             <input type="text" id="mcCrSearch" placeholder="搜索物品中文名，如 橡木、钻石、箱子..." autocomplete="off" />
@@ -690,7 +829,6 @@
           </div>
         </div>
 
-        <!-- 生存模式 / 创造背包标签区 -->
         <div id="mcSurvivalBody">
           <div class="mc-inv-upper">
             <div class="mc-armor-col" id="mcArmorSlots"></div>
@@ -719,60 +857,7 @@
     </div>
   </div>
 
-  <!-- 终端 AI 助手抽屉（Agent 自然语言执行 / 报错分析 / API 配置） -->
-  <div class="sheet-backdrop hidden" id="aiSheet">
-    <div class="sheet sheet-ai">
-      <div class="sheet-head">
-        <div class="pov-title-wrap">
-          <h3>终端 AI 助手</h3>
-          <span class="ka-pill mono" id="aiModelBadge">未配置</span>
-        </div>
-        <div class="sheet-head-acts">
-          <button type="button" class="top-act hidden" id="btnAiStop">停止</button>
-          <button type="button" class="top-act" data-close="aiSheet">✕</button>
-        </div>
-      </div>
-
-      <div class="sub-tabs ai-sub-tabs" id="aiSubTabs">
-        <button type="button" class="sub-tab active" data-aisub="agent">Agent 指令</button>
-        <button type="button" class="sub-tab" data-aisub="diag">报错分析</button>
-      </div>
-
-      <!-- AI 子标签 1：自然语言 Agent -->
-      <div class="ai-pane" id="ai-pane-agent">
-        <div class="ai-toolbar">
-          <button type="button" class="ai-auto-pill on" id="btnAiAutoExec">自动执行：开</button>
-          <button type="button" class="top-act" id="btnAiClearAgent">清空记录</button>
-        </div>
-        <div class="ai-presets" id="aiQuickPrompts">
-          <button type="button" class="chip" data-aiprompt="把天气改成晴天，时间设为白天">晴天+白天</button>
-          <button type="button" class="chip" data-aiprompt="查一下服务器在线人数和TPS，然后总结告诉我">查人数与TPS</button>
-          <button type="button" class="chip" data-aiprompt="把所有玩家都切回生存模式并保存世界">全员切生存</button>
-          <button type="button" class="chip" data-aiprompt="给我一组钻石和一把钻石镐">给钻石+镐</button>
-        </div>
-        <div class="ai-feed" id="aiAgentFeed">
-          <div class="empty-tip">直接说人话（如「把天气改晴并给我一组火把」），AI 会结合当前版本、在线玩家与回执自动拆解并执行指令。</div>
-        </div>
-        <form class="ai-input-bar" id="aiAgentForm">
-          <input type="text" id="aiAgentInput" placeholder="输入自然语言需求，AI 自动执行指令..." autocomplete="off" />
-          <button type="submit" class="btn btn-primary btn-sm" id="btnAiAgentSend">执行</button>
-        </form>
-      </div>
-
-      <!-- AI 子标签 2：报错分析 -->
-      <div class="ai-pane hidden" id="ai-pane-diag">
-        <div class="ai-diag-bar">
-          <div class="ai-diag-target mono" id="aiDiagTarget">自动抓取最近终端日志与报错</div>
-          <button type="button" class="btn btn-primary btn-sm" id="btnAiRunDiag">开始分析</button>
-        </div>
-        <div class="ai-feed" id="aiDiagResult">
-          <div class="empty-tip">点击「开始分析」自动诊断最近终端报错，或在终端日志中直接点击报错行右侧的「AI诊断」按钮进行精准分析。</div>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- 新建 / 编辑 Agent 触发器弹窗 -->
+  <!-- 新建 / 编辑 Agent 触发器弹窗（含 L1 正则干测 & L2 路由复核） -->
   <div class="sheet-backdrop hidden" id="aiTriggerSheet">
     <div class="sheet">
       <div class="sheet-head">
@@ -807,6 +892,22 @@
           <input type="text" name="match" id="trgMatchInput" placeholder="留空表示任意触发；填词条/玩家名/数字" />
         </div>
         <div class="field">
+          <label>L1 安全正则（可选，≤200 字符，用于后台日志唤醒）</label>
+          <input type="text" name="compiledRegex" id="trgRegexInput" class="mono" placeholder="例如：(OutOfMemory|Watchdog|卡住了)" />
+        </div>
+        <div class="field">
+          <label>L1 降级关键词（可选，逗号分隔，正则非法或留空时生效）</label>
+          <input type="text" name="keywords" id="trgKeywordsInput" placeholder="例如：报错, 崩溃, 卡住了" />
+        </div>
+        <div class="field-row" style="align-items:center;justify-content:space-between">
+          <label class="check-line">
+            <input type="checkbox" name="useRouterModel" id="trgUseRouter" />
+            <span>启用 L2 轻模型复核（防误唤醒）</span>
+          </label>
+          <button type="button" class="trg-mini-btn" id="btnDryRunTrigger">日志干测</button>
+        </div>
+        <div class="dryrun-box hidden" id="dryRunResult"></div>
+        <div class="field">
           <label>唤醒 Agent 执行的操作（自然语言）</label>
           <textarea name="prompt" rows="3" placeholder="例如：在公屏欢迎 {{player}} 加入服务器，并告知当前在线 {{online}} 人" required></textarea>
         </div>
@@ -814,6 +915,41 @@
         <div class="form-actions">
           <button type="button" class="btn btn-ghost flex-1" data-close="aiTriggerSheet">取消</button>
           <button type="submit" class="btn btn-primary flex-2">保存触发器</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 新增 / 编辑服务器长期记忆弹窗 -->
+  <div class="sheet-backdrop hidden" id="aiMemorySheet">
+    <div class="sheet">
+      <div class="sheet-head">
+        <h3>写入服务器长期记忆</h3>
+        <button type="button" class="top-act" data-close="aiMemorySheet">✕</button>
+      </div>
+      <form id="aiMemoryForm" class="sheet-body" autocomplete="off">
+        <input type="hidden" name="id" />
+        <div class="field-row">
+          <div class="field flex-1">
+            <label>记忆分类</label>
+            <select name="category">
+              <option value="core">core（核心规则，每次必注入）</option>
+              <option value="playbook">playbook（排错/运维经验）</option>
+              <option value="summary">summary（事件摘要）</option>
+            </select>
+          </div>
+          <div class="field flex-1">
+            <label>标签（逗号分隔）</label>
+            <input type="text" name="tags" placeholder="例如：权限, 白名单" />
+          </div>
+        </div>
+        <div class="field">
+          <label>记忆内容（原生层写入前自动脱敏密码与 Key）</label>
+          <textarea name="content" rows="4" placeholder="例如：本服为 Paper 1.20.1，出生点坐标 (0, 80, 0)，禁止非 OP 切创造模式" required></textarea>
+        </div>
+        <div class="form-actions">
+          <button type="button" class="btn btn-ghost flex-1" data-close="aiMemorySheet">取消</button>
+          <button type="submit" class="btn btn-primary flex-2">保存记忆</button>
         </div>
       </form>
     </div>
