@@ -123,6 +123,15 @@ public final class Buf {
             return readNbtPayload(type);
         }
 
+        /** 跳过标准命名 NBT（1.14 ~ 1.20.1 区块 heightmaps） */
+        public void skipNamedNbt() {
+            int type = ubyte();
+            if (type == 0) return;
+            int nameLen = ushort();
+            skip(nameLen);
+            readNbtPayload(type);
+        }
+
         private Object readNbtPayload(int type) {
             switch (type) {
                 case 1: return sbyte();
@@ -295,7 +304,7 @@ public final class Buf {
                 if (tpl != null) {
                     sb.append(formatTranslation(tpl, args));
                 } else if (!args.isEmpty()) {
-                    sb.append(key).append(" (").append(String.join(", ", args)).append(")");
+                    sb.append(key).append(" (").append(joinStrings(", ", args)).append(")");
                 } else {
                     sb.append(key);
                 }
@@ -340,5 +349,16 @@ public final class Buf {
 
     public static UUID offlineUuid(String username) {
         return UUID.nameUUIDFromBytes(("OfflinePlayer:" + username).getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static String joinStrings(String delim, Iterable<String> items) {
+        StringBuilder sb = new StringBuilder();
+        boolean first = true;
+        for (String item : items) {
+            if (!first) sb.append(delim);
+            sb.append(item);
+            first = false;
+        }
+        return sb.toString();
     }
 }

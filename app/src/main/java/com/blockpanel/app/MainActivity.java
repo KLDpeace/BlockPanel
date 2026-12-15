@@ -1,12 +1,20 @@
 package com.blockpanel.app;
 
+import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.ActivityInfo;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.os.Build;
 import android.os.Bundle;
-import android.os.PowerManager;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.widget.FrameLayout;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -15,44 +23,54 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
+import com.blockpanel.app.gl.NativePovView;
+import com.blockpanel.app.keepalive.KeepAliveConfig;
+import com.blockpanel.app.keepalive.KeepAliveManager;
+import com.blockpanel.app.keepalive.PlayerNotificationHelper;
 import com.mccontroller.mc.Json;
 import com.mccontroller.mc.McControllerClient;
-import com.mccontroller.mc.ProtocolMap;
 import com.mccontroller.mc.ServerPinger;
 
-import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-public final class MainActivity extends Activity implements McControllerClient.Listener {
+public final class MainActivity extends Activity implements McSessionHolder.UiCallback {
 
+    private static final int REQ_POST_NOTIFICATIONS = 3301;
+
+    private FrameLayout rootLayout;
     private WebView webView;
-    private McControllerClient mcClient;
+    private NativePovView nativePovView;
+    private volatile boolean nativePovActive = false;
+    private volatile int lastThemeBgColor = Color.parseColor("#F7F3E8");
+    private McSessionHolder session;
     private SharedPreferences prefs;
-    private PowerManager.WakeLock wakeLock;
     private final ExecutorService ioPool = Executors.newCachedThreadPool();
     private volatile boolean pageReady = false;
+    private volatile String pendingTab = null;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         prefs = getSharedPreferences("blockpanel_prefs", Context.MODE_PRIVATE);
+        PlayerNotificationHelper.ensureChannels(this);
 
-        try {
-            String protoJson = readAssetText("protocol_map.json");
-            ProtocolMap protocolMap = new ProtocolMap(protoJson);
-            mcClient = new McControllerClient(protocolMap, this);
-        } catch (Exception e) {
-            throw new RuntimeException("Failed to load protocol_map.json", e);
+        session = McSessionHolder.get(this);
+        session.setUiListener(this);
+
+        if (getIntent() != null) {
+            pendingTab = getIntent().getStringExtra("open_tab");
         }
 
         webView = new WebView(this);
-        webView.setBackgroundColor(Color.parseColor("#111418"));
+        // 关键：WebView 从创建起即保持透明底色，由外层 rootLayout 承担主题底色，
+        // 确保 Android 10/华为 WebView 开启 3D 透传时不会残留不透明白底遮挡 NativePovView
+        webView.setBackgroundColor(Color.TRANSPARENT);
+        applySystemBars("#F7F3E8", "#FFFFFF");
         WebSettings ws = webView.getSettings();
         ws.setJavaScriptEnabled(true);
         ws.setDomStorageEnabled(true);
@@ -66,8 +84,69 @@ public final class MainActivity extends Activity implements McControllerClient.L
         webView.setWebChromeClient(new WebChromeClient());
         webView.setWebViewClient(new PanelWebViewClient());
 
-        setContentView(webView);
+        rootLayout = new FrameLayout(this);
+        rootLayout.setBackgroundColor(lastThemeBgColor);
+        nativePovView = new NativePovView(this, session);
+        nativePovView.setVisibility(View.GONE);
+        rootLayout.addView(nativePovView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        rootLayout.addView(webView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        setContentView(rootLayout);
         webView.loadUrl("https://appassets.blockpanel.local/ui/index.html");
+
+        // Android 13+ 首次启动且开启通知时主动请求通知权限
+        maybePromptNotificationPerm();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (intent != null) {
+            String tab = intent.getStringExtra("open_tab");
+            if (tab != null && !tab.isEmpty()) {
+                if (pageReady) pushJsEvent("openTab", tab);
+                else pendingTab = tab;
+            }
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (session != null) session.setUiListener(this);
+        if (nativePovView != null && nativePovActive) nativePovView.onResume();
+        if (pageReady) {
+            pushJsEvent("state", session.getSnapshot());
+            pushJsEvent("keepAliveInfo", KeepAliveManager.getDiagnostics(this));
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        if (nativePovView != null && nativePovActive) nativePovView.onPause();
+        super.onPause();
+    }
+
+    private void maybePromptNotificationPerm() {
+        if (Build.VERSION.SDK_INT < 33) return;
+        KeepAliveConfig cfg = KeepAliveConfig.load(this);
+        if (!cfg.notifyPlayerJoin && !cfg.keepAliveEnabled) return;
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            if (!prefs.getBoolean("asked_notif_perm", false)) {
+                prefs.edit().putBoolean("asked_notif_perm", true).apply();
+                requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_POST_NOTIFICATIONS);
+            }
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_POST_NOTIFICATIONS) {
+            pushJsEvent("keepAliveInfo", KeepAliveManager.getDiagnostics(this));
+        }
     }
 
     private final class PanelWebViewClient extends WebViewClient {
@@ -97,47 +176,126 @@ public final class MainActivity extends Activity implements McControllerClient.L
         @Override
         public void onPageFinished(WebView view, String url) {
             pageReady = true;
-            pushJsEvent("state", mcClient.getSnapshot());
+            pushJsEvent("state", session.getSnapshot());
+            pushJsEvent("keepAliveInfo", KeepAliveManager.getDiagnostics(MainActivity.this));
+            pushJsEvent("creativeLog", session.getCreativeLog());
+            if (pendingTab != null) {
+                String t = pendingTab;
+                pendingTab = null;
+                pushJsEvent("openTab", t);
+            }
         }
     }
 
-    private String readAssetText(String path) throws Exception {
-        try (InputStream in = getAssets().open(path)) {
-            ByteArrayOutputStream baos = new ByteArrayOutputStream();
-            byte[] buf = new byte[8192];
-            int n;
-            while ((n = in.read(buf)) > 0) baos.write(buf, 0, n);
-            return new String(baos.toByteArray(), StandardCharsets.UTF_8);
-        }
-    }
-
-    private synchronized void updateWakeLock(boolean active) {
-        try {
-            if (active) {
-                if (wakeLock == null) {
-                    PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
-                    if (pm != null) {
-                        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "BlockPanel:McConnection");
-                        wakeLock.setReferenceCounted(false);
+    @SuppressWarnings("deprecation")
+    private void applyFullscreen(final boolean enable, final boolean landscape) {
+        runOnUiThread(() -> {
+            try {
+                Window win = getWindow();
+                if (win == null) return;
+                if (enable) {
+                    setRequestedOrientation(landscape
+                            ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                            : ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+                    if (Build.VERSION.SDK_INT >= 30) {
+                        android.view.WindowInsetsController ic = win.getInsetsController();
+                        if (ic != null) {
+                            ic.setSystemBarsBehavior(android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                            ic.hide(android.view.WindowInsets.Type.statusBars() | android.view.WindowInsets.Type.navigationBars());
+                        }
+                    } else {
+                        View decor = win.getDecorView();
+                        decor.setSystemUiVisibility(
+                                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                                        | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                                        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                                        | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                                        | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                                        | View.SYSTEM_UI_FLAG_FULLSCREEN
+                        );
+                    }
+                } else {
+                    setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+                    if (Build.VERSION.SDK_INT >= 30) {
+                        android.view.WindowInsetsController ic = win.getInsetsController();
+                        if (ic != null) {
+                            ic.show(android.view.WindowInsets.Type.statusBars() | android.view.WindowInsets.Type.navigationBars());
+                            int light = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                                    | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                            ic.setSystemBarsAppearance(light, light);
+                        }
+                    } else if (Build.VERSION.SDK_INT >= 23) {
+                        View decor = win.getDecorView();
+                        int flags = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                        if (Build.VERSION.SDK_INT >= 26) flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                        decor.setSystemUiVisibility(flags);
+                    } else {
+                        win.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
                     }
                 }
-                if (wakeLock != null && !wakeLock.isHeld()) wakeLock.acquire(4 * 60 * 60 * 1000L);
-            } else if (wakeLock != null && wakeLock.isHeld()) {
-                wakeLock.release();
-            }
-        } catch (Exception ignored) {}
+            } catch (Exception ignored) {}
+        });
+    }
+
+    @SuppressWarnings("deprecation")
+    private void applySystemBars(final String statusHex, final String navHex) {
+        runOnUiThread(() -> {
+            try {
+                Window win = getWindow();
+                if (win == null) return;
+                int sColor = Color.parseColor(statusHex);
+                int nColor = Color.parseColor(navHex);
+                lastThemeBgColor = sColor;
+                win.setStatusBarColor(sColor);
+                win.setNavigationBarColor(nColor);
+                if (rootLayout != null) rootLayout.setBackgroundColor(sColor);
+                if (Build.VERSION.SDK_INT >= 30) {
+                    android.view.WindowInsetsController ic = win.getInsetsController();
+                    if (ic != null) {
+                        int light = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                                | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                        ic.setSystemBarsAppearance(light, light);
+                    }
+                } else if (Build.VERSION.SDK_INT >= 23) {
+                    View decor = win.getDecorView();
+                    int flags = decor.getSystemUiVisibility() | View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                    if (Build.VERSION.SDK_INT >= 26) flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                    decor.setSystemUiVisibility(flags);
+                }
+            } catch (Exception ignored) {}
+        });
     }
 
     @Override
     public void onStateChanged(Map<String, Object> snapshot) {
-        String st = Json.str(snapshot, "state", "disconnected");
-        updateWakeLock("online".equals(st) || "connecting".equals(st));
         pushJsEvent("state", snapshot);
     }
 
     @Override
     public void onTerminalLine(Map<String, Object> entry) {
         pushJsEvent("terminal", entry);
+    }
+
+    @Override
+    public void onPlayerJoined(String username, int onlineCount) {
+        Map<String, Object> ev = new LinkedHashMap<>();
+        ev.put("username", username);
+        ev.put("onlineCount", onlineCount);
+        pushJsEvent("playerJoined", ev);
+    }
+
+    @Override
+    public void onKeywordMatched(String keyword, String text) {
+        Map<String, Object> ev = new LinkedHashMap<>();
+        ev.put("keyword", keyword);
+        ev.put("text", text);
+        pushJsEvent("keywordMatched", ev);
+    }
+
+    @Override
+    public void onCreativeRecorded(Map<String, Object> record) {
+        pushJsEvent("creativeRecorded", record);
+        pushJsEvent("creativeLog", session.getCreativeLog());
     }
 
     private void pushJsEvent(String type, Object payload) {
@@ -155,10 +313,10 @@ public final class MainActivity extends Activity implements McControllerClient.L
         if (webView != null && pageReady) {
             webView.evaluateJavascript("window.__bpBack && window.__bpBack()", val -> {
                 if (!"true".equals(val)) {
-                    // 连接中按返回键退到后台而不是强杀连接
-                    Map<String, Object> snap = mcClient.getSnapshot();
+                    // 连接中按返回键退到后台继续保活，不强杀连接
+                    Map<String, Object> snap = session.getSnapshot();
                     String st = Json.str(snap, "state", "disconnected");
-                    if ("online".equals(st) || "connecting".equals(st)) {
+                    if ("online".equals(st) || "connecting".equals(st) || "reconnecting".equals(st)) {
                         moveTaskToBack(true);
                     } else {
                         super.onBackPressed();
@@ -172,8 +330,12 @@ public final class MainActivity extends Activity implements McControllerClient.L
 
     @Override
     protected void onDestroy() {
-        updateWakeLock(false);
-        if (mcClient != null) mcClient.shutdown();
+        // 仅解绑 UI 回调，保持 McSessionHolder 与后台保活服务继续运行
+        if (session != null) session.setUiListener(null);
+        if (nativePovView != null) {
+            nativePovView.release();
+            nativePovView = null;
+        }
         ioPool.shutdownNow();
         if (webView != null) {
             webView.destroy();
@@ -191,11 +353,52 @@ public final class MainActivity extends Activity implements McControllerClient.L
         @JavascriptInterface
         public void saveData(String key, String value) {
             prefs.edit().putString(key, value == null ? "" : value).apply();
+            if ("appPrefs".equals(key)) {
+                KeepAliveManager.refreshConfig(MainActivity.this);
+                pushJsEvent("keepAliveInfo", KeepAliveManager.getDiagnostics(MainActivity.this));
+            }
         }
 
         @JavascriptInterface
         public String getState() {
-            return Json.stringify(mcClient.getSnapshot());
+            return Json.stringify(session.getSnapshot());
+        }
+
+        @JavascriptInterface
+        public String getKeepAliveInfo() {
+            return Json.stringify(KeepAliveManager.getDiagnostics(MainActivity.this));
+        }
+
+        @JavascriptInterface
+        public void requestNotificationPerm() {
+            runOnUiThread(() -> {
+                if (Build.VERSION.SDK_INT >= 33
+                        && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                    requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_POST_NOTIFICATIONS);
+                } else {
+                    KeepAliveManager.openNotificationSettings(MainActivity.this);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void requestIgnoreBatteryOpt() {
+            runOnUiThread(() -> KeepAliveManager.requestIgnoreBatteryOptimizations(MainActivity.this));
+        }
+
+        @JavascriptInterface
+        public void openOemAutoStart() {
+            runOnUiThread(() -> KeepAliveManager.openOemAutoStartSettings(MainActivity.this));
+        }
+
+        @JavascriptInterface
+        public boolean sendTestNotification() {
+            return PlayerNotificationHelper.notifyPlayerJoined(
+                    MainActivity.this,
+                    session.getActiveServerName(),
+                    "Steve",
+                    Math.max(1, Json.num(session.getSnapshot(), "onlinePlayers", 1))
+            );
         }
 
         @JavascriptInterface
@@ -205,7 +408,7 @@ public final class MainActivity extends Activity implements McControllerClient.L
                 res.put("reqId", reqId);
                 try {
                     HostPort hp = parseHostPort(rawHost, rawPort);
-                    ServerPinger.PingResult pr = mcClient.pingOnly(hp.host, hp.port);
+                    ServerPinger.PingResult pr = session.pingOnly(hp.host, hp.port);
                     res.put("ok", true);
                     res.put("server", pr.toMap());
                 } catch (Exception e) {
@@ -232,7 +435,9 @@ public final class MainActivity extends Activity implements McControllerClient.L
                     cfg.loader = Json.str(m, "loader", "auto");
                     cfg.autoReconnect = Json.bool(m, "autoReconnect", true);
                     cfg.viewDistance = Math.max(2, Math.min(12, Json.num(m, "viewDistance", 2)));
-                    mcClient.connect(cfg);
+                    String srvName = Json.str(m, "name", hp.host);
+                    session.connect(cfg, srvName);
+                    pushJsEvent("keepAliveInfo", KeepAliveManager.getDiagnostics(MainActivity.this));
                 } catch (Exception e) {
                     Map<String, Object> err = new LinkedHashMap<>();
                     err.put("ts", "--:--:--");
@@ -245,13 +450,16 @@ public final class MainActivity extends Activity implements McControllerClient.L
 
         @JavascriptInterface
         public void disconnect() {
-            ioPool.execute(() -> mcClient.disconnect());
+            ioPool.execute(() -> {
+                session.disconnect();
+                pushJsEvent("keepAliveInfo", KeepAliveManager.getDiagnostics(MainActivity.this));
+            });
         }
 
         @JavascriptInterface
         public void execCommand(final String reqId, final String command) {
             ioPool.execute(() -> {
-                Map<String, Object> res = mcClient.execCommand(command, 2500);
+                Map<String, Object> res = session.execCommand(command, 2500);
                 res.put("reqId", reqId);
                 res.put("command", command);
                 pushJsEvent("execResult", res);
@@ -260,7 +468,154 @@ public final class MainActivity extends Activity implements McControllerClient.L
 
         @JavascriptInterface
         public void clearTerminal() {
-            mcClient.clearTerminal();
+            session.clearTerminal();
+        }
+
+        @JavascriptInterface
+        public boolean deleteTerminalEntry(String id) {
+            return session.deleteTerminalEntry(id);
+        }
+
+        @JavascriptInterface
+        public String getCreativeLog() {
+            return Json.stringify(session.getCreativeLog());
+        }
+
+        @JavascriptInterface
+        public boolean deleteCreativeLogEntry(String id) {
+            boolean ok = session.deleteCreativeLogEntry(id);
+            if (ok) pushJsEvent("creativeLog", session.getCreativeLog());
+            return ok;
+        }
+
+        @JavascriptInterface
+        public void clearCreativeLog() {
+            session.clearCreativeLog();
+            pushJsEvent("creativeLog", session.getCreativeLog());
+        }
+
+        @JavascriptInterface
+        public void startSpectate(final String username) {
+            ioPool.execute(() -> session.startSpectate(username));
+        }
+
+        @JavascriptInterface
+        public void stopSpectate() {
+            ioPool.execute(() -> session.stopSpectate());
+        }
+
+        @JavascriptInterface
+        public String getPovSnapshot(long clientMeshVer, boolean forceMesh, int maxRenderChunks) {
+            return Json.stringify(session.getPovSnapshot(clientMeshVer, forceMesh, maxRenderChunks));
+        }
+
+        @JavascriptInterface
+        public String getPovHudSnapshot(int maxRenderChunks) {
+            return Json.stringify(session.getPovHudSnapshot(maxRenderChunks));
+        }
+
+        @JavascriptInterface
+        public void configureNativePov(final String target, final boolean controlSelf, final int maxChunks, final boolean freeLook) {
+            runOnUiThread(() -> {
+                if (nativePovView == null) return;
+                nativePovActive = true;
+                if (webView != null) {
+                    webView.setBackgroundColor(Color.TRANSPARENT);
+                    webView.invalidate();
+                }
+                nativePovView.configure(target, controlSelf, maxChunks, freeLook);
+                if (nativePovView.getVisibility() != View.VISIBLE) {
+                    nativePovView.setVisibility(View.VISIBLE);
+                    nativePovView.setActive(true);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void setNativePovBounds(final float leftCss, final float topCss, final float widthCss, final float heightCss, final boolean fullscreen) {
+            runOnUiThread(() -> {
+                if (nativePovView == null) return;
+                FrameLayout.LayoutParams lp;
+                if (fullscreen) {
+                    lp = new FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+                } else {
+                    float d = getResources().getDisplayMetrics().density;
+                    int w = Math.max(1, Math.round(widthCss * d));
+                    int h = Math.max(1, Math.round(heightCss * d));
+                    lp = new FrameLayout.LayoutParams(w, h);
+                    lp.leftMargin = Math.max(0, Math.round(leftCss * d));
+                    lp.topMargin = Math.max(0, Math.round(topCss * d));
+                }
+                nativePovView.setLayoutParams(lp);
+            });
+        }
+
+        @JavascriptInterface
+        public void nudgeNativeFreeLook(float dYaw, float dPitch) {
+            if (nativePovView != null) nativePovView.nudgeFreeLook(dYaw, dPitch);
+        }
+
+        @JavascriptInterface
+        public void stopNativePov() {
+            runOnUiThread(() -> {
+                nativePovActive = false;
+                if (nativePovView != null) {
+                    nativePovView.setActive(false);
+                    nativePovView.setVisibility(View.GONE);
+                }
+                if (webView != null) webView.invalidate();
+            });
+        }
+
+        @JavascriptInterface
+        public void moveSelf(double forward, double strafe, boolean jump, boolean sneak, boolean sprint, boolean flying, boolean autoJump, float yawDelta, float pitchDelta) {
+            ioPool.execute(() -> session.moveSelf(forward, strafe, jump, sneak, sprint, flying, autoJump, yawDelta, pitchDelta));
+        }
+
+        @JavascriptInterface
+        public boolean setCreativeSlot(int slotIdx, int itemId, int count) {
+            return session.setCreativeSlot(slotIdx, itemId, count);
+        }
+
+        @JavascriptInterface
+        public String getCreativeCatalog() {
+            return Json.stringify(session.getCreativeCatalog());
+        }
+
+        @JavascriptInterface
+        public void selectHotbarSlot(int slot) {
+            ioPool.execute(() -> session.selectHotbarSlot(slot));
+        }
+
+        @JavascriptInterface
+        public void performAction(boolean useItem) {
+            ioPool.execute(() -> session.performAction(useItem));
+        }
+
+        @JavascriptInterface
+        public void performBedrockAction(int mode) {
+            ioPool.execute(() -> session.performBedrockAction(mode));
+        }
+
+        @JavascriptInterface
+        public void performBedrockRayAction(int mode, double rx, double ry, double rz) {
+            ioPool.execute(() -> session.performBedrockRayAction(mode, rx, ry, rz));
+        }
+
+        @JavascriptInterface
+        public void quickMoveInventorySlot(int slotIdx) {
+            ioPool.execute(() -> session.quickMoveInventorySlot(slotIdx));
+        }
+
+        @JavascriptInterface
+        public void setSystemBars(String statusHex, String navHex) {
+            applySystemBars(statusHex, navHex);
+        }
+
+        @JavascriptInterface
+        public void setFullscreen(boolean enable, boolean landscape) {
+            applyFullscreen(enable, landscape);
         }
     }
 

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="matcha">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
@@ -8,98 +8,106 @@
 </head>
 <body>
   <div class="app">
-    <!-- 顶部栏 -->
+    <!-- 顶部栏（组件 1：方案 B 修订版 — 隐藏地址可选开启，延迟/红× 紧跟服务器名） -->
     <header class="topbar">
-      <div class="top-left" id="btnOpenConfig" role="button" tabindex="0">
-        <span class="status-dot dot-off" id="topDot"></span>
-        <div class="top-title-wrap">
-          <div class="top-title" id="topProfileName">BlockPanel</div>
-          <div class="top-sub mono" id="topServerAddr">点击配置服务器</div>
+      <div class="top-left">
+        <div class="top-title-row">
+          <span class="top-title" id="topTitle">BlockPanel</span>
+          <span class="top-ping ping-off" id="topPing">×</span>
         </div>
+        <div class="top-addr mono hidden" id="topAddr"></div>
       </div>
-      <div class="top-right">
-        <span class="op-chip mono hidden" id="topOpBadge">OP 4</span>
-        <button type="button" class="icon-btn" id="btnConfigGear" aria-label="服务器配置">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="12" cy="12" r="3"></circle>
-            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
-          </svg>
-        </button>
+
+      <!-- 页面上下文轻量动作区 -->
+      <div class="top-right" id="topRightHome">
+        <span class="top-meta mono" id="topVerTag"></span>
+      </div>
+      <div class="top-right hidden" id="topRightTerminal">
+        <button type="button" class="top-act" id="btnTermFilter">仅指令</button>
+        <button type="button" class="top-act active" id="btnTermQuickToggle">快捷栏</button>
+        <button type="button" class="top-act" id="btnTermClear">清空</button>
+      </div>
+      <div class="top-right hidden" id="topRightPresets">
+        <button type="button" class="top-act" id="btnAddCustomPreset">+ 自定义</button>
+      </div>
+      <div class="top-right hidden" id="topRightPlayers">
+        <button type="button" class="top-act" id="btnOpenCreativeLog">开创记录 <em class="mono" id="creativeCountBadge">0</em></button>
+        <span class="top-meta mono" id="topPlayersCount">0 / 0</span>
+      </div>
+      <div class="top-right hidden" id="topRightSettings">
+        <span class="top-meta mono">v1.11.0</span>
       </div>
     </header>
 
     <!-- 主内容区 -->
     <main class="pages">
-      <!-- 1. 概览 -->
+      <!-- 1. 概览页（组件 2：方案 A 数据主导型） -->
       <section class="page active" id="page-home">
-        <div class="hero-card">
-          <div class="hero-row">
+        <div class="home-hero">
+          <div class="hero-top">
             <div>
-              <div class="hero-state" id="heroStateText">未连接</div>
-              <div class="hero-meta mono" id="heroMeta">配置服务器地址后点击连接</div>
+              <div class="cap-label">当前在线玩家</div>
+              <div class="big-num mono"><span id="statOnline">0</span><span class="big-max"> / <span id="statMax">0</span></span></div>
             </div>
-            <div class="hero-ping mono" id="heroPing">-- ms</div>
+            <div class="hero-state-tag" id="heroStateTag">未连接</div>
+          </div>
+          <div class="cap-bar"><div class="cap-fill" id="capFill"></div></div>
+
+          <div class="kv-grid">
+            <div class="kv-cell">
+              <div class="kv-k">登录账号</div>
+              <div class="kv-v mono">
+                <span id="statUser">-</span>
+                <span class="op-pill mono hidden" id="statOpBadge">OP 4</span>
+              </div>
+            </div>
+            <div class="kv-cell">
+              <div class="kv-k">服务端类型</div>
+              <div class="kv-v" id="statLoader">自动识别</div>
+            </div>
+            <div class="kv-cell kv-full">
+              <div class="kv-k">服务器标语 (MOTD)</div>
+              <div class="kv-v kv-motd" id="statMotd">点击下方连接服务器或 Ping 探测</div>
+            </div>
           </div>
 
-          <div class="hero-motd hidden" id="heroMotd"></div>
+          <div class="inline-err hidden" id="heroError"></div>
 
-          <div class="stat-strip">
-            <div class="stat-cell">
-              <div class="stat-label">在线玩家</div>
-              <div class="stat-val mono"><span id="statOnline" class="c-green">0</span><span class="c-dim"> / </span><span id="statMax" class="c-dim">0</span></div>
-            </div>
-            <div class="stat-cell">
-              <div class="stat-label">当前账号</div>
-              <div class="stat-val mono" id="statUser">-</div>
-            </div>
-            <div class="stat-cell">
-              <div class="stat-label">模组 / 类型</div>
-              <div class="stat-val" id="statLoader">-</div>
-            </div>
-          </div>
-
-          <div class="hero-error hidden" id="heroError"></div>
-
-          <div class="hero-actions">
+          <div class="home-actions">
             <button type="button" class="btn btn-primary flex-2" id="btnConnectToggle">连接服务器</button>
-            <button type="button" class="btn btn-ghost flex-1" id="btnQuickPing">Ping 探测</button>
+            <button type="button" class="btn btn-ghost flex-1" id="btnControlSelf">3D 操控</button>
+            <button type="button" class="btn btn-ghost flex-1" id="btnQuickPing">Ping</button>
           </div>
         </div>
 
-        <div class="section-block">
-          <div class="section-head">
-            <h3>常用控制</h3>
-            <button type="button" class="link-btn" id="btnMorePresets">全部预设</button>
+        <div class="sec-wrap">
+          <div class="sec-head">
+            <span>快捷操作</span>
+            <button type="button" class="link-btn" id="btnGoPresets">全部预设</button>
           </div>
-          <div class="quick-grid">
-            <button type="button" class="tile" data-cmd="/time set day"><span class="tile-title">设为白天</span><span class="tile-cmd mono">/time set day</span></button>
-            <button type="button" class="tile" data-cmd="/time set night"><span class="tile-title">设为夜晚</span><span class="tile-cmd mono">/time set night</span></button>
-            <button type="button" class="tile" data-cmd="/weather clear"><span class="tile-title">天气晴朗</span><span class="tile-cmd mono">/weather clear</span></button>
-            <button type="button" class="tile" data-cmd="/save-all"><span class="tile-title">保存世界</span><span class="tile-cmd mono">/save-all</span></button>
-            <button type="button" class="tile" data-cmd="/gamemode creative"><span class="tile-title">创造模式</span><span class="tile-cmd mono">/gamemode creative</span></button>
-            <button type="button" class="tile" data-cmd="/list"><span class="tile-title">查看列表</span><span class="tile-cmd mono">/list</span></button>
+          <div class="list-card">
+            <button type="button" class="list-row" data-cmd="/time set day"><span>设为白天</span><span class="row-cmd mono">/time set day</span></button>
+            <button type="button" class="list-row" data-cmd="/weather clear"><span>天气晴朗</span><span class="row-cmd mono">/weather clear</span></button>
+            <button type="button" class="list-row" data-cmd="/gamemode creative"><span>切换创造模式</span><span class="row-cmd mono">/gamemode creative</span></button>
+            <button type="button" class="list-row" data-cmd="/save-all"><span>立即保存世界</span><span class="row-cmd mono">/save-all</span></button>
           </div>
         </div>
 
-        <div class="section-block">
-          <div class="section-head">
-            <h3>最近终端回执</h3>
+        <div class="sec-wrap">
+          <div class="sec-head">
+            <span>最近回执</span>
             <button type="button" class="link-btn" id="btnGoTerminal">打开终端</button>
           </div>
           <div class="mini-term mono" id="miniTerm">暂无终端输出</div>
         </div>
       </section>
 
-      <!-- 2. 终端 -->
+      <!-- 2. 玩家终端（组件 3：方案 A 纯净色条流 + 可收起快捷栏） -->
       <section class="page" id="page-terminal">
-        <div class="term-topbar">
-          <span class="term-info mono" id="termInfo">未连接</span>
-          <button type="button" class="btn btn-ghost btn-xs" id="btnTermClear">清屏</button>
-        </div>
         <div class="term-well mono" id="termWell">
-          <div class="empty-tip">连接服务器后可在此执行任意命令或发送聊天，服务端返回的消息会带 [回执] 实时显示。</div>
+          <div class="empty-tip">连接服务器后可在此执行命令或发言，服务端返回将实时以左侧色条流显示。</div>
         </div>
-        <div class="term-chips">
+        <div class="term-chips" id="termQuickBar">
           <button type="button" class="chip mono" data-qcmd="/list">/list</button>
           <button type="button" class="chip mono" data-qcmd="/tps">/tps</button>
           <button type="button" class="chip mono" data-qcmd="/save-all">/save-all</button>
@@ -117,206 +125,381 @@
         </form>
       </section>
 
-      <!-- 3. 预设 -->
+      <!-- 3. 预设面板（组件 4：方案 A 分段选择器实时同步 + 瑞士列表） -->
       <section class="page" id="page-presets">
-        <div class="section-block hidden" id="authmePresetBlock">
-          <div class="section-head"><h3>AuthMe 快捷验证</h3></div>
-          <div class="preset-grid cols-2">
-            <button type="button" class="preset-btn" id="btnAuthLogin">发送 /login</button>
-            <button type="button" class="preset-btn" id="btnAuthReg">发送 /register</button>
+        <div class="sec-wrap hidden" id="authmePresetBlock">
+          <div class="sec-head"><span>AuthMe 快捷验证</span></div>
+          <div class="list-card">
+            <button type="button" class="list-row" id="btnAuthLogin"><span>发送登录指令</span><span class="row-cmd mono">/login ******</span></button>
+            <button type="button" class="list-row" id="btnAuthReg"><span>发送注册指令</span><span class="row-cmd mono">/register ******</span></button>
           </div>
         </div>
 
-        <div class="section-block">
-          <div class="section-head">
-            <h3>自定义快捷指令</h3>
-            <button type="button" class="btn btn-ghost btn-xs" id="btnAddCustomPreset">+ 添加</button>
-          </div>
-          <div class="preset-grid cols-2" id="customPresetGrid"></div>
-        </div>
-
-        <div class="section-block">
-          <div class="section-head"><h3>时间控制</h3></div>
-          <div class="preset-grid cols-2">
-            <button type="button" class="preset-btn" data-cmd="/time set day">清晨 (day)</button>
-            <button type="button" class="preset-btn" data-cmd="/time set noon">正午 (noon)</button>
-            <button type="button" class="preset-btn" data-cmd="/time set sunset">黄昏 (sunset)</button>
-            <button type="button" class="preset-btn" data-cmd="/time set midnight">午夜 (midnight)</button>
-            <button type="button" class="preset-btn" data-cmd="/gamerule doDaylightCycle false">锁定时间</button>
-            <button type="button" class="preset-btn" data-cmd="/gamerule doDaylightCycle true">恢复时间</button>
+        <div class="sec-wrap">
+          <div class="sec-head"><span>时间</span><span class="mono seg-sync" id="syncTimeText">/time set</span></div>
+          <div class="seg seg-4" id="segTime">
+            <button type="button" class="seg-btn" data-slot="day" data-cmd="/time set day">清晨</button>
+            <button type="button" class="seg-btn" data-slot="noon" data-cmd="/time set noon">正午</button>
+            <button type="button" class="seg-btn" data-slot="sunset" data-cmd="/time set sunset">黄昏</button>
+            <button type="button" class="seg-btn" data-slot="midnight" data-cmd="/time set midnight">午夜</button>
           </div>
         </div>
 
-        <div class="section-block">
-          <div class="section-head"><h3>天气控制</h3></div>
-          <div class="preset-grid cols-3">
-            <button type="button" class="preset-btn" data-cmd="/weather clear">晴天</button>
-            <button type="button" class="preset-btn" data-cmd="/weather rain">下雨</button>
-            <button type="button" class="preset-btn" data-cmd="/weather thunder">雷暴</button>
+        <div class="sec-wrap">
+          <div class="sec-head"><span>天气</span><span class="mono seg-sync" id="syncWeatherText">/weather</span></div>
+          <div class="seg seg-3" id="segWeather">
+            <button type="button" class="seg-btn" data-slot="clear" data-cmd="/weather clear">晴朗</button>
+            <button type="button" class="seg-btn" data-slot="rain" data-cmd="/weather rain">下雨</button>
+            <button type="button" class="seg-btn" data-slot="thunder" data-cmd="/weather thunder">雷暴</button>
           </div>
         </div>
 
-        <div class="section-block">
-          <div class="section-head"><h3>自身游戏模式</h3></div>
-          <div class="preset-grid cols-2">
-            <button type="button" class="preset-btn" data-cmd="/gamemode creative">创造模式</button>
-            <button type="button" class="preset-btn" data-cmd="/gamemode survival">生存模式</button>
-            <button type="button" class="preset-btn" data-cmd="/gamemode spectator">旁观模式</button>
-            <button type="button" class="preset-btn" data-cmd="/gamemode adventure">冒险模式</button>
+        <div class="sec-wrap">
+          <div class="sec-head"><span>自身游戏模式</span><span class="mono seg-sync" id="syncGmText">/gamemode</span></div>
+          <div class="seg seg-4" id="segGamemode">
+            <button type="button" class="seg-btn" data-slot="0" data-cmd="/gamemode survival">生存</button>
+            <button type="button" class="seg-btn" data-slot="1" data-cmd="/gamemode creative">创造</button>
+            <button type="button" class="seg-btn" data-slot="2" data-cmd="/gamemode adventure">冒险</button>
+            <button type="button" class="seg-btn" data-slot="3" data-cmd="/gamemode spectator">旁观</button>
           </div>
         </div>
 
-        <div class="section-block">
-          <div class="section-head"><h3>难度与世界维护</h3></div>
-          <div class="preset-grid cols-2">
-            <button type="button" class="preset-btn" data-cmd="/difficulty peaceful">和平难度</button>
-            <button type="button" class="preset-btn" data-cmd="/difficulty normal">普通难度</button>
-            <button type="button" class="preset-btn" data-cmd="/difficulty hard">困难难度</button>
-            <button type="button" class="preset-btn" data-cmd="/save-all">立即保存世界</button>
-            <button type="button" class="preset-btn" data-cmd="/tps">查看 TPS</button>
-            <button type="button" class="preset-btn" data-cmd="/kill @e[type=item]">清理掉落物</button>
-            <button type="button" class="preset-btn" data-cmd="/whitelist on">开启白名单</button>
-            <button type="button" class="preset-btn" data-cmd="/whitelist off">关闭白名单</button>
-            <button type="button" class="preset-btn" data-cmd="/whitelist reload">重载白名单</button>
-            <button type="button" class="preset-btn" data-cmd="/gamerule keepInventory true">开启死亡不掉落</button>
+        <div class="sec-wrap">
+          <div class="sec-head"><span>世界难度</span><span class="mono seg-sync" id="syncDiffText">/difficulty</span></div>
+          <div class="seg seg-4" id="segDifficulty">
+            <button type="button" class="seg-btn" data-slot="0" data-cmd="/difficulty peaceful">和平</button>
+            <button type="button" class="seg-btn" data-slot="1" data-cmd="/difficulty easy">简单</button>
+            <button type="button" class="seg-btn" data-slot="2" data-cmd="/difficulty normal">普通</button>
+            <button type="button" class="seg-btn" data-slot="3" data-cmd="/difficulty hard">困难</button>
           </div>
+        </div>
+
+        <div class="sec-wrap">
+          <div class="sec-head"><span>世界与维护</span></div>
+          <div class="list-card">
+            <button type="button" class="list-row" data-cmd="/save-all"><span>立即保存世界</span><span class="row-cmd mono">/save-all</span></button>
+            <button type="button" class="list-row" data-cmd="/tps"><span>查看 TPS</span><span class="row-cmd mono">/tps</span></button>
+            <button type="button" class="list-row" data-cmd="/kill @e[type=item]"><span>清理地面掉落物</span><span class="row-cmd mono">/kill @e[type=item]</span></button>
+            <button type="button" class="list-row" data-cmd="/gamerule keepInventory true"><span>开启死亡不掉落</span><span class="row-cmd mono">keepInventory true</span></button>
+            <button type="button" class="list-row" data-cmd="/gamerule doDaylightCycle false"><span>锁定当前时间</span><span class="row-cmd mono">doDaylightCycle false</span></button>
+            <button type="button" class="list-row" data-cmd="/gamerule doDaylightCycle true"><span>恢复昼夜循环</span><span class="row-cmd mono">doDaylightCycle true</span></button>
+            <button type="button" class="list-row" data-cmd="/whitelist on"><span>开启白名单</span><span class="row-cmd mono">/whitelist on</span></button>
+            <button type="button" class="list-row" data-cmd="/whitelist off"><span>关闭白名单</span><span class="row-cmd mono">/whitelist off</span></button>
+            <button type="button" class="list-row" data-cmd="/whitelist reload"><span>重载白名单</span><span class="row-cmd mono">/whitelist reload</span></button>
+          </div>
+        </div>
+
+        <div class="sec-wrap">
+          <div class="sec-head"><span>我的自定义指令</span></div>
+          <div class="list-card" id="customPresetList"></div>
         </div>
       </section>
 
-      <!-- 4. 在线玩家 -->
+      <!-- 4. 在线玩家（组件 5：方案 B 零弹窗行内展开手风琴） -->
       <section class="page" id="page-players">
-        <div class="players-toolbar">
-          <input type="text" id="playerSearch" placeholder="搜索玩家名..." autocomplete="off" />
-          <span class="players-count mono" id="playersCountText">0 / 0</span>
+        <div class="search-bar">
+          <input type="text" id="playerSearch" placeholder="搜索在线玩家名..." autocomplete="off" />
         </div>
-        <div class="players-list" id="playersList">
-          <div class="empty-tip">连接服务器或执行 Ping 探测后将在此展示在线玩家，点击任意玩家可快捷执行 OP、传送、踢出等操作。</div>
+        <div class="players-card" id="playersList">
+          <div class="empty-tip">连接服务器或执行 Ping 探测后将在此展示在线玩家，点任意玩家直接展开操作区。</div>
+        </div>
+      </section>
+
+      <!-- 5. 设置页（组件 6：方案 C 双子标签 — 服务器配置 / 通用与显示） -->
+      <section class="page" id="page-settings">
+        <div class="sub-tabs" id="settingsSubTabs">
+          <button type="button" class="sub-tab active" data-sub="server">服务器配置</button>
+          <button type="button" class="sub-tab" data-sub="general">通用与显示</button>
+        </div>
+
+        <!-- 子标签 1：服务器配置 -->
+        <div class="sub-pane" id="sub-server">
+          <div class="prof-pills" id="profilePills"></div>
+
+          <form id="profileForm" class="form-card" autocomplete="off">
+            <div class="field">
+              <label>配置名称</label>
+              <input type="text" name="name" placeholder="例如：主生存模组服" required />
+            </div>
+            <div class="field-row">
+              <div class="field flex-2">
+                <label>服务器地址</label>
+                <input type="text" name="host" class="mono" placeholder="IP 或域名" required />
+              </div>
+              <div class="field flex-1">
+                <label>端口</label>
+                <input type="number" name="port" class="mono" value="25565" min="1" max="65535" required />
+              </div>
+            </div>
+            <div class="field">
+              <label>离线用户名（OP 账号名）</label>
+              <input type="text" name="username" class="mono" maxlength="16" placeholder="例如：reallyroot" required />
+            </div>
+            <div class="field">
+              <label>AuthMe 密码（可选，留空不自动登录）</label>
+              <input type="password" name="authmePassword" placeholder="进服自动 /login，未注册自动 /register" />
+            </div>
+            <div class="field-row">
+              <div class="field flex-1">
+                <label>游戏版本</label>
+                <input type="text" name="version" class="mono" value="auto" placeholder="auto 或 1.12.2" />
+              </div>
+              <div class="field flex-1">
+                <label>模组加载器</label>
+                <select name="loader">
+                  <option value="auto">自动识别</option>
+                  <option value="vanilla">原版 / 插件 / Fabric</option>
+                  <option value="fml1">Forge FML1 (1.7-1.12)</option>
+                  <option value="fml2">Forge FML2 (1.13-1.17)</option>
+                  <option value="fml3">Forge FML3 (1.18-1.20.1)</option>
+                </select>
+              </div>
+            </div>
+            <div class="form-actions">
+              <button type="button" class="btn btn-ghost" id="btnDelProfile">删除</button>
+              <button type="button" class="btn btn-ghost flex-1" id="btnSaveOnly">仅保存</button>
+              <button type="submit" class="btn btn-primary flex-2">保存并连接</button>
+            </div>
+          </form>
+        </div>
+
+        <!-- 子标签 2：通用与显示（含 5 套纸感主题 + 显示地址开关） -->
+        <div class="sub-pane hidden" id="sub-general">
+          <div class="sec-wrap">
+            <div class="sec-head"><span>界面配色</span></div>
+            <div class="theme-grid" id="themeGrid">
+              <button type="button" class="theme-card" data-theme-pick="matcha">
+                <span class="theme-dot" style="background:#8FAE7B;border-color:#E3DCC8"></span>
+                <span class="theme-name">抹茶纸感</span>
+              </button>
+              <button type="button" class="theme-card" data-theme-pick="sakura">
+                <span class="theme-dot" style="background:#F2A0B5;border-color:#F5DCE3"></span>
+                <span class="theme-name">樱花粉</span>
+              </button>
+              <button type="button" class="theme-card" data-theme-pick="honey">
+                <span class="theme-dot" style="background:#E9B44C;border-color:#F0E0BC"></span>
+                <span class="theme-name">蜂蜜奶油</span>
+              </button>
+              <button type="button" class="theme-card" data-theme-pick="mint">
+                <span class="theme-dot" style="background:#7FBF9E;border-color:#D8EBDF"></span>
+                <span class="theme-name">薄荷莫奈</span>
+              </button>
+              <button type="button" class="theme-card" data-theme-pick="strawberry">
+                <span class="theme-dot" style="background:#F49AC1;border-color:#F6DDE8"></span>
+                <span class="theme-name">草莓牛奶</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="sec-wrap">
+            <div class="sec-head"><span>连接与显示</span></div>
+            <div class="list-card">
+              <div class="toggle-row" id="swAutoConnect">
+                <div>
+                  <div class="toggle-title">启动应用时自动连接</div>
+                  <div class="toggle-sub">打开 BlockPanel 自动连接当前配置</div>
+                </div>
+                <span class="sw"></span>
+              </div>
+              <div class="toggle-row" id="swAutoReconnect">
+                <div>
+                  <div class="toggle-title">断线后自动重连</div>
+                  <div class="toggle-sub">意外断开时每 5 秒尝试重连</div>
+                </div>
+                <span class="sw"></span>
+              </div>
+              <div class="toggle-row" id="swShowAddress">
+                <div>
+                  <div class="toggle-title">在顶栏显示服务器地址</div>
+                  <div class="toggle-sub">默认隐藏，防止截屏或录屏泄露 IP</div>
+                </div>
+                <span class="sw"></span>
+              </div>
+              <div class="toggle-row" id="swTermQuick">
+                <div>
+                  <div class="toggle-title">默认展开终端快捷栏</div>
+                  <div class="toggle-sub">在终端右上角随时也可手动收起</div>
+                </div>
+                <span class="sw"></span>
+              </div>
+              <div class="toggle-row" id="swAutoJump">
+                <div>
+                  <div class="toggle-title">3D 操控自动跳跃</div>
+                  <div class="toggle-sub">前进遇到 1 格台阶且上方无遮挡时自动起跳（参考基岩版/网页 MC）</div>
+                </div>
+                <span class="sw"></span>
+              </div>
+              <div class="toggle-row" id="swControlAutoFullscreen">
+                <div>
+                  <div class="toggle-title">操控模式直接全屏</div>
+                  <div class="toggle-sub">进入 3D 角色操控时自动切换横屏全屏</div>
+                </div>
+                <span class="sw"></span>
+              </div>
+              <div class="pov-cfg-row">
+                <div class="pov-cfg-head">
+                  <div class="toggle-title">角色皮肤</div>
+                  <span class="mono seg-sync" id="lblPlayerSkin">史蒂夫</span>
+                </div>
+                <div class="seg seg-2" id="segPlayerSkin" style="margin-top:8px">
+                  <button type="button" class="seg-btn" data-skin-pick="steve">史蒂夫 (Steve)</button>
+                  <button type="button" class="seg-btn" data-skin-pick="alex">艾莉克斯 (Alex)</button>
+                </div>
+              </div>
+              <div class="pov-cfg-row">
+                <div class="pov-cfg-head">
+                  <div class="toggle-title">3D 观战视距（渲染区块数）</div>
+                  <span class="mono seg-sync" id="lblPovChunks">4 区块</span>
+                </div>
+                <div class="toggle-sub" style="margin-bottom:8px">默认 4 区块，最大 32 区块；调高至 9~32 区块时建议重连以同步更远区块</div>
+                <div class="seg seg-5" id="segPovChunks">
+                  <button type="button" class="seg-btn" data-pov-chunks="2">2</button>
+                  <button type="button" class="seg-btn" data-pov-chunks="4">4</button>
+                  <button type="button" class="seg-btn" data-pov-chunks="9">9</button>
+                  <button type="button" class="seg-btn" data-pov-chunks="16">16</button>
+                  <button type="button" class="seg-btn" data-pov-chunks="32">32</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="sec-wrap">
+            <div class="sec-head">
+              <span>通知与后台保活</span>
+              <span class="mono seg-sync" id="kaEngineBadge">自动匹配引擎</span>
+            </div>
+            <div class="ka-summary" id="kaSummaryCard">
+              <div class="ka-sum-top">
+                <div class="ka-sum-title" id="kaEngineTitle">KeepAlivePerfect 引擎</div>
+                <span class="ka-pill" id="kaRunPill">待机</span>
+              </div>
+              <div class="ka-sum-desc" id="kaEngineDesc">按系统版本自动分流：Android 2.3–6.0 使用 MarsDaemon 兼容策略，Android 7–16 使用 KeepAlivePerfect 五重保活。</div>
+              <div class="ka-mods" id="kaModules"></div>
+            </div>
+            <div class="list-card">
+              <div class="toggle-row" id="swNotifyPlayerJoin">
+                <div>
+                  <div class="toggle-title">玩家加入游戏通知</div>
+                  <div class="toggle-sub">有新玩家进入服务器时发送系统高优先级通知</div>
+                </div>
+                <span class="sw"></span>
+              </div>
+              <div class="toggle-row" id="swNotifyCreative">
+                <div>
+                  <div class="toggle-title">开创提醒（玩家切入创造模式）</div>
+                  <div class="toggle-sub">检测到其他玩家开启创造模式时提醒并写入开创记录</div>
+                </div>
+                <span class="sw"></span>
+              </div>
+              <div class="toggle-row" id="swAutoRevertCreative">
+                <div>
+                  <div class="toggle-title">发现开创自动切换回生存</div>
+                  <div class="toggle-sub">自动执行 /gamemode survival &lt;玩家&gt;（需具备 OP 权限）</div>
+                </div>
+                <span class="sw"></span>
+              </div>
+              <div class="toggle-row" id="swNotifyKeywords">
+                <div>
+                  <div class="toggle-title">特定词消息提醒</div>
+                  <div class="toggle-sub">服务器聊天命中下方任意特定词时发送系统提醒</div>
+                </div>
+                <span class="sw"></span>
+              </div>
+              <div class="kw-box">
+                <div class="kw-input-row">
+                  <input type="text" id="kwInput" placeholder="输入特定词（支持逗号/空格分隔，如 管理 外挂）" autocomplete="off" />
+                  <button type="button" class="btn btn-primary btn-sm" id="btnAddKeyword">添加</button>
+                </div>
+                <div class="kw-chips" id="kwChipList"></div>
+              </div>
+              <div class="toggle-row" id="swKeepAlive">
+                <div>
+                  <div class="toggle-title">国产手机后台保活</div>
+                  <div class="toggle-sub">退到后台或锁屏保持长连接（自动按安卓版本分流）</div>
+                </div>
+                <span class="sw"></span>
+              </div>
+              <div class="toggle-row" id="swKeepAliveAudio">
+                <div>
+                  <div class="toggle-title">无声音乐保活</div>
+                  <div class="toggle-sub">Android 7–16 循环静音音频，不打断其它音乐播放</div>
+                </div>
+                <span class="sw"></span>
+              </div>
+              <div class="toggle-row" id="swKeepAliveOnePixel">
+                <div>
+                  <div class="toggle-title">一像素锁屏保活</div>
+                  <div class="toggle-sub">息屏挂载 1px 透明窗口，亮屏解锁即自动销毁</div>
+                </div>
+                <span class="sw"></span>
+              </div>
+              <button type="button" class="list-row" id="btnPermNotif">
+                <span>系统通知权限</span>
+                <span class="row-cmd" id="lblPermNotif">检查中</span>
+              </button>
+              <button type="button" class="list-row" id="btnPermBattery">
+                <span>忽略电池优化（推荐）</span>
+                <span class="row-cmd" id="lblPermBattery">未设置</span>
+              </button>
+              <button type="button" class="list-row" id="btnOemAutoStart">
+                <span>国产手机自启动 / 后台管理</span>
+                <span class="row-cmd">前往设置</span>
+              </button>
+              <button type="button" class="list-row" id="btnTestNotify">
+                <span>发送测试加入通知</span>
+                <span class="row-cmd">立即测试</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="about-foot mono">BlockPanel v1.16.1 · MIT License</div>
         </div>
       </section>
     </main>
 
-    <!-- 底部导航栏 -->
+    <!-- 5 栏底部导航（组件 1：方案 B，设置移至底栏） -->
     <nav class="tabbar" role="tablist">
       <button type="button" class="tab-item active" data-page="home">
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5"/></svg>
         <span>概览</span>
       </button>
       <button type="button" class="tab-item" data-page="terminal">
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
         <span>终端</span>
       </button>
       <button type="button" class="tab-item" data-page="presets">
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
         <span>预设</span>
       </button>
       <button type="button" class="tab-item" data-page="players">
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
         <span>玩家 <em class="tab-badge mono" id="tabPlayerBadge">0</em></span>
+      </button>
+      <button type="button" class="tab-item" data-page="settings">
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l-.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        <span>设置</span>
       </button>
     </nav>
   </div>
 
-  <!-- 弹窗 1：服务器配置管理 -->
-  <div class="sheet-backdrop hidden" id="configSheet">
-    <div class="sheet">
-      <div class="sheet-head">
-        <h3>服务器配置 <span class="mono c-dim" style="font-size:11px;font-weight:400">v1.1.0</span></h3>
-        <button type="button" class="icon-btn" data-close="configSheet">✕</button>
-      </div>
-      <div class="sheet-body">
-        <div class="profile-bar">
-          <select id="profileSelect"></select>
-          <button type="button" class="btn btn-ghost btn-xs" id="btnNewProfile">+ 新建</button>
-          <button type="button" class="btn btn-ghost btn-xs c-red" id="btnDelProfile">删除</button>
-        </div>
-        <form id="profileForm" autocomplete="off">
-          <label class="field">
-            <span>配置名称</span>
-            <input type="text" name="name" placeholder="例如：主生存服" required />
-          </label>
-          <div class="field-row">
-            <label class="field flex-2">
-              <span>服务器地址</span>
-              <input type="text" name="host" placeholder="mc.example.com 或 IP" required />
-            </label>
-            <label class="field flex-1">
-              <span>端口</span>
-              <input type="number" name="port" value="25565" min="1" max="65535" required />
-            </label>
-          </div>
-          <label class="field">
-            <span>用户名（离线账号 / OP 名）</span>
-            <input type="text" name="username" maxlength="16" placeholder="例如：AdminBot" required />
-          </label>
-          <label class="field">
-            <span>AuthMe 密码（可选，留空不自动登录）</span>
-            <input type="password" name="authmePassword" placeholder="进服自动执行 /login，未注册自动 /register" />
-          </label>
-          <div class="field-row">
-            <label class="field flex-1">
-              <span>游戏版本</span>
-              <input type="text" name="version" value="auto" placeholder="auto 或 1.12.2" />
-            </label>
-            <label class="field flex-1">
-              <span>模组加载器</span>
-              <select name="loader">
-                <option value="auto">自动识别</option>
-                <option value="vanilla">原版 / 插件 / Fabric</option>
-                <option value="fml1">Forge FML1 (1.7-1.12)</option>
-                <option value="fml2">Forge FML2 (1.13-1.17)</option>
-                <option value="fml3">Forge FML3 (1.18-1.20.1)</option>
-              </select>
-            </label>
-          </div>
-          <label class="check-row">
-            <input type="checkbox" name="autoConnect" checked />
-            <span>启动应用时自动连接</span>
-          </label>
-          <label class="check-row">
-            <input type="checkbox" name="autoReconnect" checked />
-            <span>断线后自动重连（每 5 秒）</span>
-          </label>
-          <div class="sheet-actions">
-            <button type="button" class="btn btn-ghost flex-1" id="btnSaveOnly">仅保存</button>
-            <button type="submit" class="btn btn-primary flex-2">保存并连接</button>
-          </div>
-        </form>
-      </div>
-    </div>
-  </div>
-
-  <!-- 弹窗 2：单玩家快捷操作 -->
-  <div class="sheet-backdrop hidden" id="playerSheet">
-    <div class="sheet">
-      <div class="sheet-head">
-        <h3 id="playerSheetName">玩家操作</h3>
-        <button type="button" class="icon-btn" data-close="playerSheet">✕</button>
-      </div>
-      <div class="sheet-body">
-        <div class="player-sheet-meta mono" id="playerSheetMeta"></div>
-        <div class="preset-grid cols-2" id="playerSheetActions"></div>
-      </div>
-    </div>
-  </div>
-
-  <!-- 弹窗 3：添加自定义预设 -->
+  <!-- 添加自定义预设轻量弹窗 -->
   <div class="sheet-backdrop hidden" id="customPresetSheet">
     <div class="sheet">
       <div class="sheet-head">
-        <h3>添加自定义预设</h3>
-        <button type="button" class="icon-btn" data-close="customPresetSheet">✕</button>
+        <h3>添加自定义指令</h3>
+        <button type="button" class="top-act" data-close="customPresetSheet">✕</button>
       </div>
       <div class="sheet-body">
         <form id="customPresetForm" autocomplete="off">
-          <label class="field">
-            <span>按钮名称</span>
-            <input type="text" name="label" placeholder="例如：回主城" required />
-          </label>
-          <label class="field">
-            <span>执行命令</span>
-            <input type="text" name="command" class="mono" placeholder="例如：/spawn 或 /say 服务器即将重启" required />
-          </label>
-          <div class="sheet-actions">
+          <div class="field">
+            <label>名称</label>
+            <input type="text" name="label" placeholder="例如：Forge 维度 TPS" required />
+          </div>
+          <div class="field">
+            <label>命令内容</label>
+            <input type="text" name="command" class="mono" placeholder="例如：/forge tps 或 /say 维护通知" required />
+          </div>
+          <div class="form-actions">
             <button type="submit" class="btn btn-primary flex-1">保存预设</button>
           </div>
         </form>
@@ -324,7 +507,164 @@
     </div>
   </div>
 
+  <!-- 开创记录弹窗 -->
+  <div class="sheet-backdrop hidden" id="creativeLogSheet">
+    <div class="sheet sheet-tall">
+      <div class="sheet-head">
+        <h3>开创记录</h3>
+        <div class="sheet-head-acts">
+          <button type="button" class="top-act" id="btnClearCreativeLog">清空</button>
+          <button type="button" class="top-act" data-close="creativeLogSheet">✕</button>
+        </div>
+      </div>
+      <div class="sheet-body sheet-scroll" id="creativeLogList">
+        <div class="empty-tip">暂无开创记录，当有玩家切换至创造模式时将自动记录。</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3D 玩家视角与角色操控（32x32 原版风贴图 · 生物模型 · 参考 MC HUD） -->
+  <div class="sheet-backdrop hidden" id="pov3dSheet">
+    <div class="sheet sheet-pov">
+      <div class="sheet-head">
+        <div class="pov-title-wrap">
+          <h3 id="povTitle">3D 视角</h3>
+          <span class="ka-pill mono" id="povChunkBadge">0/4 区块</span>
+        </div>
+        <div class="sheet-head-acts">
+          <button type="button" class="top-act" id="btnPovFullscreen">全屏</button>
+          <button type="button" class="top-act" id="btnClosePov">✕</button>
+        </div>
+      </div>
+      <div class="pov-stage" id="povStage">
+        <canvas id="povCanvas"></canvas>
+        <div class="pov-crosshair" id="povCrosshair">+</div>
+        <div class="mc-touch-ring hidden" id="mcTouchRing"></div>
+        <div class="pov-hud mono" id="povHud">等待同步区块...</div>
+
+        <!-- 全屏模式右上角悬浮快捷栏 -->
+        <div class="pov-fs-acts hidden" id="povFsActs">
+          <button type="button" class="pov-fs-btn" id="btnFsLandscape">横屏</button>
+          <button type="button" class="pov-fs-btn" id="btnFsMode">操控自己</button>
+          <button type="button" class="pov-fs-btn" id="btnFsFree">自由拖拽</button>
+          <button type="button" class="pov-fs-btn" id="btnFsReattach">附身</button>
+          <button type="button" class="pov-fs-btn" id="btnFsExit">退全屏</button>
+          <button type="button" class="pov-fs-btn" id="btnFsClose">✕</button>
+        </div>
+
+        <!-- 基岩版风格左下角十字方向键（中心潜行切换 + 斜向滑行 + 双击前进疾跑） -->
+        <div class="mc-touch-left hidden" id="mcTouchLeft">
+          <button type="button" class="mc-tbtn mc-diag mc-ul" data-dpad="ul">↖</button>
+          <button type="button" class="mc-tbtn mc-up" data-dpad="up">▲</button>
+          <button type="button" class="mc-tbtn mc-diag mc-ur" data-dpad="ur">↗</button>
+          <button type="button" class="mc-tbtn mc-left" data-dpad="left">◀</button>
+          <button type="button" class="mc-tbtn mc-center" id="btnMcSneakToggle">蹲</button>
+          <button type="button" class="mc-tbtn mc-right" data-dpad="right">▶</button>
+          <button type="button" class="mc-tbtn mc-down" data-dpad="down">▼</button>
+        </div>
+        <!-- 基岩版风格右下角跳跃/双击飞行控制（点屏幕任意位置=放置/使用，长按任意位置=破坏/攻击） -->
+        <div class="mc-touch-right hidden" id="mcTouchRight">
+          <button type="button" class="mc-tbtn mc-jump-btn" id="btnMcJump">▲</button>
+          <button type="button" class="mc-tbtn mc-fly-down hidden" id="btnMcFlyDown">▼</button>
+        </div>
+
+        <!-- 参考大肥鱼MC drawHUD 风格的生命/饥饿/经验/快捷栏 -->
+        <div class="mc-hud-bottom" id="mcHudBottom">
+          <div class="mc-item-tip hidden" id="mcItemTip"></div>
+          <div class="mc-status-bars" id="mcStatusBars">
+            <div class="mc-hearts" id="mcHearts"></div>
+            <div class="mc-foods" id="mcFoods"></div>
+          </div>
+          <div class="mc-xp-wrap" id="mcXpWrap">
+            <div class="mc-xp-lvl mono" id="mcXpLvl"></div>
+            <div class="mc-xp-bar"><div class="mc-xp-fill" id="mcXpFill"></div></div>
+          </div>
+          <div class="mc-hotbar-row">
+            <div class="mc-hotbar" id="mcHotbar"></div>
+            <button type="button" class="mc-bag-btn" id="btnOpenInventory" aria-label="打开背包">···</button>
+          </div>
+        </div>
+      </div>
+      <div class="pov-bar">
+        <button type="button" class="p-btn flex-1" id="btnPovFreeLook">自由拖拽</button>
+        <button type="button" class="p-btn flex-1" id="btnPovReattach">重新附身</button>
+        <button type="button" class="p-btn flex-1" id="btnPovToggleMode">操控自己</button>
+      </div>
+      <div class="pov-foot" id="povFootTip">
+        支持操控自身角色移动/转视角（滑动屏幕转头、方向键移动）或旁观附身他人；含 32×32 方块、常见生物模型与经典物品栏。
+      </div>
+    </div>
+  </div>
+
+  <!-- MC 经典风格背包 / 创造物品栏弹窗（参考大肥鱼MC CreativeScreen + CraftingScreen） -->
+  <div class="sheet-backdrop hidden" id="inventorySheet">
+    <div class="sheet mc-inv-sheet">
+      <div class="mc-inv-win">
+        <div class="mc-inv-top-bar">
+          <span class="mc-inv-title" id="mcInvTitle">物品栏 &amp; 背包</span>
+          <button type="button" class="mc-inv-close" data-close="inventorySheet">✕</button>
+        </div>
+
+        <!-- 创造模式完整 10+2 分类标签栏（完全复刻原版/网页版 CreativeScreen：上排6+下排6） -->
+        <div class="mc-cr-tabs hidden" id="mcCreativeTabs">
+          <button type="button" class="mc-cr-tab active" data-crtab="0">建筑</button>
+          <button type="button" class="mc-cr-tab" data-crtab="1">染色</button>
+          <button type="button" class="mc-cr-tab" data-crtab="2">自然</button>
+          <button type="button" class="mc-cr-tab" data-crtab="3">功能</button>
+          <button type="button" class="mc-cr-tab" data-crtab="4">红石</button>
+          <button type="button" class="mc-cr-tab" data-crtab="search">搜索</button>
+          <button type="button" class="mc-cr-tab" data-crtab="5">工具</button>
+          <button type="button" class="mc-cr-tab" data-crtab="6">战斗</button>
+          <button type="button" class="mc-cr-tab" data-crtab="7">食物</button>
+          <button type="button" class="mc-cr-tab" data-crtab="8">材料</button>
+          <button type="button" class="mc-cr-tab" data-crtab="9">刷怪蛋</button>
+          <button type="button" class="mc-cr-tab" data-crtab="inv">背包</button>
+        </div>
+
+        <!-- 创造模式物品目录区 -->
+        <div class="hidden" id="mcCreativeBody">
+          <div class="mc-cr-search-wrap hidden" id="mcCrSearchWrap">
+            <input type="text" id="mcCrSearch" placeholder="搜索物品中文名，如 橡木、钻石、箱子..." autocomplete="off" />
+          </div>
+          <div class="mc-inv-label" id="mcCrTip">点击物品放入当前选中的快捷栏格子（点底部快捷栏切换目标格）</div>
+          <div class="mc-cr-grid" id="mcCreativeGrid"></div>
+          <div class="mc-cr-hot-row">
+            <div class="mc-inv-grid" id="mcCrHotSlots"></div>
+            <button type="button" class="mc-trash-btn" id="btnMcCrTrash" title="清空当前选中快捷栏">删</button>
+          </div>
+        </div>
+
+        <!-- 生存模式 / 创造背包标签区 -->
+        <div id="mcSurvivalBody">
+          <div class="mc-inv-upper">
+            <div class="mc-armor-col" id="mcArmorSlots"></div>
+            <div class="mc-player-box">
+              <div class="mc-player-fig" id="mcPlayerFig">
+                <div class="mp-head" id="mpHeadFace"></div>
+                <div class="mp-body" id="mpBodyShirt"></div>
+                <div class="mp-legs" id="mpLegsPants"></div>
+              </div>
+              <div class="mc-player-name mono" id="mcInvUser">Player</div>
+            </div>
+            <div class="mc-craft-side">
+              <div class="mc-craft-label">合成 (预览)</div>
+              <div class="mc-craft-grid" id="mcCraftSlots"></div>
+              <div class="mc-offhand-wrap">
+                <span class="mc-craft-label">副手</span>
+                <div id="mcOffhandSlot"></div>
+              </div>
+            </div>
+          </div>
+          <div class="mc-inv-label" id="mcInvHoverTip">点击任意格子可快捷移入/移出快捷栏</div>
+          <div class="mc-inv-grid" id="mcMainInvSlots"></div>
+          <div class="mc-inv-grid mc-inv-hot" id="mcInvHotSlots"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div class="toast-host" id="toastHost" aria-live="polite"></div>
+  <script src="pov3d.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

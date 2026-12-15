@@ -21,35 +21,35 @@ function fillRect (x0, y0, w, h, r, g, b) {
   }
 }
 
-// 圆角深板岩背景 (#161B22)
-const rad = 28
+// 圆角抹茶纸感背景 (#F7F3E8)
+const rad = 30
 for (let y = 0; y < H; y++) {
   for (let x = 0; x < W; x++) {
     const cx = x < rad ? rad - 1 : (x >= W - rad ? W - rad : x)
     const cy = y < rad ? rad - 1 : (y >= H - rad ? H - rad : y)
     const dx = x - cx; const dy = y - cy
     if (dx * dx + dy * dy <= rad * rad) {
-      setPx(x, y, 22, 27, 34, 255)
+      setPx(x, y, 247, 243, 232, 255)
     }
   }
 }
 
-// 内框边框（翡翠绿 #38A169）
-fillRect(22, 22, 100, 6, 56, 161, 105)
-fillRect(22, 116, 100, 6, 56, 161, 105)
-fillRect(22, 22, 6, 100, 56, 161, 105)
-fillRect(116, 22, 6, 100, 56, 161, 105)
+// 内框边框（抹茶绿 #8FAE7B）
+fillRect(22, 22, 100, 6, 143, 174, 123)
+fillRect(22, 116, 100, 6, 143, 174, 123)
+fillRect(22, 22, 6, 100, 143, 174, 123)
+fillRect(116, 22, 6, 100, 143, 174, 123)
 
-// 内井深底 (#0B0E12)
-fillRect(28, 28, 88, 88, 11, 14, 18)
+// 内卡片纯白底 (#FFFFFF)
+fillRect(28, 28, 88, 88, 255, 255, 255)
 
-// 像素风格 ">" 终端符号 (#68D391)
+// 像素风格 ">" 终端符号 (#3F4A3A)
 for (let i = 0; i < 4; i++) {
-  fillRect(42 + i * 7, 46 + i * 7, 9, 9, 104, 211, 145)
-  fillRect(42 + i * 7, 94 - i * 7, 9, 9, 104, 211, 145)
+  fillRect(42 + i * 7, 46 + i * 7, 9, 9, 63, 74, 58)
+  fillRect(42 + i * 7, 94 - i * 7, 9, 9, 63, 74, 58)
 }
-// 下划线光标 "_" (#ECC94B 金锭色点缀)
-fillRect(76, 89, 28, 9, 236, 201, 75)
+// 下划线光标 "_" (#8FAE7B 抹茶主色)
+fillRect(76, 89, 28, 9, 143, 174, 123)
 
 // 编码标准 PNG
 function crc32 (buf) {

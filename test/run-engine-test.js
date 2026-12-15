@@ -68,6 +68,51 @@ async function main () {
               { uuid: sc.uuid, name: sc.username, properties: [], gamemode: 0, ping: 10, displayName: null }
             ]
           })
+          sc.write('update_time', { age: [0, 100], time: [0, 6000] })
+          sc.write('game_state_change', { reason: 1, gameMode: 0 })
+          sc.write('game_state_change', { reason: 3, gameMode: 1 })
+          sc.write('difficulty', { difficulty: 2 })
+          // 发送 1.12.2 测试区块 (0,0) Section 4 (Y=64..79) 包含草方块 (id=2 -> state=32) + Alice 实体
+          {
+            const sw = new Writer()
+            sw.byte(4) // 4 bits per block
+            sw.varint(2) // palette len: [0=air, 32=grass]
+            sw.varint(0).varint(32)
+            sw.varint(256) // 4096 * 4 / 64 = 256 longs
+            // 仅 y=0 层 (256 个方块 -> 前 16 个 long 全为 palette index 1 = 0x1111111111111111)
+            for (let i = 0; i < 16; i++) sw.bytes(Buffer.from('1111111111111111', 'hex'))
+            for (let i = 16; i < 256; i++) sw.bytes(Buffer.alloc(8))
+            sw.bytes(Buffer.alloc(4096)) // blockLight + skyLight
+            sw.bytes(Buffer.alloc(256)) // biomes
+            sc.write('map_chunk', { x: 0, z: 0, groundUp: true, bitMap: 1 << 4, chunkData: sw.build(), blockEntities: [] })
+            sc.write('named_entity_spawn', {
+              entityId: 42,
+              playerUUID: '00000000-0000-3000-8000-000000000001',
+              x: 8.5, y: 65.0, z: 8.5,
+              yaw: 64, pitch: 10,
+              metadata: []
+            })
+          }
+          setTimeout(() => {
+            try {
+              sc.write('player_info', {
+                action: 'add_player',
+                data: [
+                  { uuid: '00000000-0000-3000-8000-000000000003', name: 'Charlie', properties: [], gamemode: 0, ping: 22, displayName: null }
+                ]
+              })
+              setTimeout(() => {
+                try {
+                  sc.write('player_info', {
+                    action: 'update_game_mode',
+                    data: [
+                      { uuid: '00000000-0000-3000-8000-000000000003', gamemode: 1 }
+                    ]
+                  })
+                } catch (e) { console.error('creative mock err:', e) }
+              }, 120)
+            } catch {}
+          }, 550)
         }
       }
     })

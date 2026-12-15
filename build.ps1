@@ -49,9 +49,9 @@ if ($LASTEXITCODE -ne 0) { throw "javac failed" }
 Write-Host "[4/6] Converting bytecode to DEX with D8..."
 $ClassFiles = Get-ChildItem "$BuildDir\classes" -Recurse -Filter "*.class" | Select-Object -ExpandProperty FullName
 if (Test-Path $R8Jar) {
-    & java -cp $R8Jar com.android.tools.r8.D8 --min-api 24 --lib $PlatformJar --output "$BuildDir\dex" @ClassFiles
+    & java -cp $R8Jar com.android.tools.r8.D8 --min-api 21 --lib $PlatformJar --output "$BuildDir\dex" @ClassFiles
 } else {
-    & $D8 --min-api 24 --lib $PlatformJar --output "$BuildDir\dex" @ClassFiles
+    & $D8 --min-api 21 --lib $PlatformJar --output "$BuildDir\dex" @ClassFiles
 }
 if ($LASTEXITCODE -ne 0) { throw "d8 failed" }
 

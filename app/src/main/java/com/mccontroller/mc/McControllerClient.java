@@ -40,6 +40,8 @@ public final class McControllerClient {
     public interface Listener {
         void onStateChanged(Map<String, Object> snapshot);
         void onTerminalLine(Map<String, Object> entry);
+        default void onPlayerJoined(String username, int onlineCount) {}
+        default void onPlayerCreative(String username, boolean onJoin) {}
     }
 
     public static final class Config {
@@ -106,8 +108,47 @@ public final class McControllerClient {
     private volatile String lastError = "";
     private volatile boolean manualStop = true;
     private volatile long connectedAt = 0;
+    private volatile long playEnteredAt = 0;
+    private volatile long joinNotifyGraceMs = 2500L;
     private volatile int opLevel = 0;
     private volatile int entityId = -1;
+    private volatile String worldTimeSlot = ""; // day | noon | sunset | midnight
+    private volatile String worldWeather = "clear"; // clear | rain | thunder
+    private volatile float rainLevel = 0f;
+    private volatile float thunderLevel = 0f;
+    private volatile int selfGamemode = -1; // 0..3
+    private volatile int worldDifficulty = -1; // 0..3
+    private volatile float selfHealth = 20f;
+    private volatile int selfFood = 20;
+    private volatile int selfExpLevel = 0;
+    private volatile float selfExpProgress = 0f;
+    private volatile int selfHeldSlot = 0; // 0..8
+    private volatile int invStateId = 0;
+    private volatile double selfVelY = 0.0;
+    private volatile int actionSeq = 1;
+    private volatile int[] activeDigBlock = null; // [bx, by, bz, face]
+    private final InvSlot[] invSlots = new InvSlot[46]; // 0:合成出, 1..4:合成格, 5..8:护甲, 9..35:背包, 36..44:快捷栏, 45:副手
+
+    public static final class InvSlot {
+        public final int itemId;
+        public final int count;
+        public final int icon;
+        public final String name;
+        InvSlot(int itemId, int count, int icon, String name) {
+            this.itemId = itemId;
+            this.count = count;
+            this.icon = icon;
+            this.name = name;
+        }
+        public Map<String, Object> toMap() {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("id", itemId);
+            m.put("count", count);
+            m.put("icon", icon);
+            m.put("name", name);
+            return m;
+        }
+    }
     private volatile int serverMaxPlayers = 0;
     private volatile int serverLatency = 0;
     private volatile String serverVersion = "";
@@ -131,7 +172,12 @@ public final class McControllerClient {
 
     private final Set<String> fml1ServerChannels = Collections.synchronizedSet(new HashSet<>());
     private final ConcurrentHashMap<String, PlayerEntry> players = new ConcurrentHashMap<>();
+    private final WorldViewStore worldView = new WorldViewStore();
+    private volatile String spectateTarget = "";
+    private volatile ScheduledFuture<?> spectateFollowTask;
+    private volatile long lastFollowTpMs = 0;
     private final List<Map<String, Object>> terminalLog = Collections.synchronizedList(new ArrayList<>());
+    private final java.util.concurrent.atomic.AtomicLong terminalSeq = new java.util.concurrent.atomic.AtomicLong(1);
     private final CopyOnWriteArrayList<ReceiptWaiter> receiptWaiters = new CopyOnWriteArrayList<>();
 
     private static final class ReceiptWaiter {
@@ -145,6 +191,10 @@ public final class McControllerClient {
     public McControllerClient(ProtocolMap protocolMap, Listener listener) {
         this.protocolMap = protocolMap;
         this.listener = listener;
+    }
+
+    public void setJoinNotifyGraceMs(long ms) {
+        this.joinNotifyGraceMs = Math.max(0L, ms);
     }
 
     public ServerPinger.PingResult pingOnly(String host, int port) throws Exception {
@@ -186,6 +236,7 @@ public final class McControllerClient {
     private void disconnectInternal(boolean notify) {
         ScheduledFuture<?> fc = fabricCompleteTask;
         if (fc != null) { fc.cancel(false); fabricCompleteTask = null; }
+        cancelSpectateFollow();
         Socket s = this.socket;
         this.socket = null;
         this.out = null;
@@ -272,7 +323,23 @@ public final class McControllerClient {
             this.fml1ServerChannels.clear();
             this.opLevel = 0;
             this.entityId = -1;
+            this.worldTimeSlot = "";
+            this.worldWeather = "clear";
+            this.rainLevel = 0f;
+            this.thunderLevel = 0f;
+            this.selfGamemode = -1;
+            this.worldDifficulty = -1;
+            this.selfHealth = 20f;
+            this.selfFood = 20;
+            this.selfExpLevel = 0;
+            this.selfExpProgress = 0f;
+            this.selfHeldSlot = 0;
+            this.selfVelY = 0.0;
+            this.activeDigBlock = null;
+            Arrays.fill(this.invSlots, null);
+            this.playEnteredAt = 0;
             this.players.clear();
+            this.worldView.clearAll();
 
             // 3) Handshake (nextState = 2: Login)
             stage = "login";
@@ -636,11 +703,142 @@ public final class McControllerClient {
         }
         if (id == spec.id(spec.playS, "login")) {
             this.entityId = r.readInt();
+            this.worldView.setSelfEntityId(this.entityId);
             if (!spec.hasConfig) {
                 int settingsId = spec.id(spec.playC, "settings");
                 if (settingsId >= 0) sendSettings(settingsId);
             }
             onEnteredPlay();
+            return;
+        }
+        if (id == spec.id(spec.playS, "respawn")) {
+            this.worldView.clearChunks();
+            return;
+        }
+        if (id == spec.id(spec.playS, "map_chunk")) {
+            this.worldView.handleMapChunk(spec, r);
+            return;
+        }
+        if (id == spec.id(spec.playS, "unload_chunk")) {
+            if (spec.protocol >= 764 && r.remaining() >= 8) {
+                long packed = r.readLong();
+                this.worldView.unloadChunk((int) packed, (int) (packed >> 32));
+            } else if (r.remaining() >= 8) {
+                int cx = r.readInt();
+                int cz = r.readInt();
+                this.worldView.unloadChunk(cx, cz);
+            }
+            return;
+        }
+        if (id == spec.id(spec.playS, "block_change")) {
+            long pos = r.readLong();
+            int stateId = r.varint();
+            int bx = (int) (pos >> 38);
+            int by, bz;
+            if (spec.protocol <= 404) {
+                by = (int) ((pos >> 26) & 0xFFF);
+                bz = (int) (pos << 38 >> 38);
+            } else {
+                bz = (int) (pos << 26 >> 38);
+                by = (int) (pos << 52 >> 52);
+            }
+            this.worldView.updateSingleBlock(bx, by, bz, spec.classifyState(stateId));
+            return;
+        }
+        if (id == spec.id(spec.playS, "named_entity_spawn")) {
+            int eid = r.varint();
+            UUID u = r.uuid();
+            double x = r.readDouble(), y = r.readDouble(), z = r.readDouble();
+            float yaw = r.sbyte() * (360f / 256f);
+            float pitch = r.sbyte() * (360f / 256f);
+            this.worldView.spawnPlayerEntity(eid, u.toString(), resolvePlayerName(u), x, y, z, yaw, pitch);
+            return;
+        }
+        if (id == spec.id(spec.playS, "spawn_entity")) {
+            int eid = r.varint();
+            UUID u = r.uuid();
+            int typeId = spec.protocol >= 477 ? r.varint() : r.sbyte();
+            double x = r.readDouble(), y = r.readDouble(), z = r.readDouble();
+            float pitch = r.sbyte() * (360f / 256f);
+            float yaw = r.sbyte() * (360f / 256f);
+            if (spec.protocol >= 759 && r.remaining() > 0) yaw = r.sbyte() * (360f / 256f); // headYaw
+            if (players.containsKey(u.toString())) {
+                this.worldView.spawnPlayerEntity(eid, u.toString(), resolvePlayerName(u), x, y, z, yaw, pitch);
+            } else {
+                int mobKind = spec.classifyMob(typeId);
+                if (mobKind > 0) this.worldView.spawnMobEntity(eid, mobKind, x, y, z, yaw, pitch);
+            }
+            return;
+        }
+        if (id == spec.id(spec.playS, "spawn_entity_living")) {
+            int eid = r.varint();
+            r.uuid();
+            int typeId = r.varint();
+            double x = r.readDouble(), y = r.readDouble(), z = r.readDouble();
+            float yaw = r.sbyte() * (360f / 256f);
+            float pitch = r.sbyte() * (360f / 256f);
+            if (r.remaining() > 0) yaw = r.sbyte() * (360f / 256f); // headPitch
+            int mobKind = spec.classifyMob(typeId);
+            if (mobKind > 0) this.worldView.spawnMobEntity(eid, mobKind, x, y, z, yaw, pitch);
+            return;
+        }
+        if (id == spec.id(spec.playS, "rel_entity_move")) {
+            int eid = r.varint();
+            double scale = spec.protocol >= 107 ? 4096.0 : 32.0;
+            double dx = (spec.protocol >= 107 ? r.sshort() : r.sbyte()) / scale;
+            double dy = (spec.protocol >= 107 ? r.sshort() : r.sbyte()) / scale;
+            double dz = (spec.protocol >= 107 ? r.sshort() : r.sbyte()) / scale;
+            this.worldView.relMoveEntity(eid, dx, dy, dz, false, 0, 0);
+            return;
+        }
+        if (id == spec.id(spec.playS, "entity_move_look")) {
+            int eid = r.varint();
+            double scale = spec.protocol >= 107 ? 4096.0 : 32.0;
+            double dx = (spec.protocol >= 107 ? r.sshort() : r.sbyte()) / scale;
+            double dy = (spec.protocol >= 107 ? r.sshort() : r.sbyte()) / scale;
+            double dz = (spec.protocol >= 107 ? r.sshort() : r.sbyte()) / scale;
+            float yaw = r.sbyte() * (360f / 256f);
+            float pitch = r.sbyte() * (360f / 256f);
+            this.worldView.relMoveEntity(eid, dx, dy, dz, true, yaw, pitch);
+            return;
+        }
+        if (id == spec.id(spec.playS, "entity_look")) {
+            int eid = r.varint();
+            float yaw = r.sbyte() * (360f / 256f);
+            float pitch = r.sbyte() * (360f / 256f);
+            this.worldView.lookEntity(eid, yaw, pitch);
+            return;
+        }
+        if (id == spec.id(spec.playS, "entity_head_rotation")) {
+            int eid = r.varint();
+            float headYaw = r.sbyte() * (360f / 256f);
+            this.worldView.headYawEntity(eid, headYaw);
+            return;
+        }
+        if (id == spec.id(spec.playS, "entity_teleport") || id == spec.id(spec.playS, "entity_position_sync")) {
+            int eid = r.varint();
+            double x = r.readDouble(), y = r.readDouble(), z = r.readDouble();
+            float yaw, pitch;
+            if (spec.entityTeleportV2) {
+                r.readDouble(); r.readDouble(); r.readDouble(); // dx, dy, dz
+                yaw = r.readFloat();
+                pitch = r.readFloat();
+            } else {
+                yaw = r.sbyte() * (360f / 256f);
+                pitch = r.sbyte() * (360f / 256f);
+            }
+            this.worldView.teleportEntity(eid, x, y, z, yaw, pitch);
+            return;
+        }
+        if (id == spec.id(spec.playS, "entity_destroy")) {
+            int cnt = r.varint();
+            int[] ids = new int[Math.max(0, Math.min(cnt, 256))];
+            for (int i = 0; i < ids.length; i++) ids[i] = r.varint();
+            this.worldView.destroyEntities(ids);
+            return;
+        }
+        if (id == spec.id(spec.playS, "camera")) {
+            this.worldView.setCameraEntityId(r.varint());
             return;
         }
         if (id == spec.id(spec.playS, "entity_status")) {
@@ -667,6 +865,9 @@ public final class McControllerClient {
         }
         if (id == spec.id(spec.playS, "update_health")) {
             float hp = r.readFloat();
+            this.selfHealth = hp;
+            if (r.remaining() > 0) this.selfFood = r.varint();
+            emitState();
             if (hp > 0) {
                 if (!loadedSent && spec.playerLoaded) {
                     loadedSent = true;
@@ -686,8 +887,74 @@ public final class McControllerClient {
             }
             return;
         }
+        if (id == spec.id(spec.playS, "experience")) {
+            this.selfExpProgress = r.readFloat();
+            this.selfExpLevel = r.varint();
+            emitState();
+            return;
+        }
+        if (id == spec.id(spec.playS, "held_item_slot")) {
+            int s = r.ubyte();
+            if (s >= 0 && s <= 8) {
+                this.selfHeldSlot = s;
+                emitState();
+            }
+            return;
+        }
+        if (id == spec.id(spec.playS, "window_items")) {
+            handleWindowItems(r);
+            return;
+        }
+        if (id == spec.id(spec.playS, "set_slot")) {
+            handleSetSlot(r);
+            return;
+        }
         if (id == spec.id(spec.playS, "player_info")) {
             handlePlayerInfo(r);
+            return;
+        }
+        if (id == spec.id(spec.playS, "update_time")) {
+            r.readLong(); // worldAge
+            long tod = Math.abs(r.readLong()) % 24000L;
+            String slot = tod < 5000L ? "day" : tod < 11000L ? "noon" : tod < 15000L ? "sunset" : "midnight";
+            if (!slot.equals(this.worldTimeSlot)) {
+                this.worldTimeSlot = slot;
+                emitState();
+            }
+            return;
+        }
+        if (id == spec.id(spec.playS, "game_state_change")) {
+            int reason = r.ubyte();
+            float value = r.readFloat();
+            boolean changed = false;
+            if (reason == 1) { // start_raining
+                if (rainLevel < 1f) rainLevel = 1f;
+                String nw = thunderLevel > 0.2f ? "thunder" : "rain";
+                if (!nw.equals(this.worldWeather)) { this.worldWeather = nw; changed = true; }
+            } else if (reason == 2) { // stop_raining
+                rainLevel = 0f; thunderLevel = 0f;
+                if (!"clear".equals(this.worldWeather)) { this.worldWeather = "clear"; changed = true; }
+            } else if (reason == 3) { // change_game_mode
+                int gm = Math.round(value);
+                if (gm >= 0 && gm <= 3 && gm != this.selfGamemode) { this.selfGamemode = gm; changed = true; }
+            } else if (reason == 7) { // rain_level_change
+                rainLevel = value;
+                String nw = thunderLevel > 0.2f ? "thunder" : (rainLevel > 0.2f ? "rain" : "clear");
+                if (!nw.equals(this.worldWeather)) { this.worldWeather = nw; changed = true; }
+            } else if (reason == 8) { // thunder_level_change
+                thunderLevel = value;
+                String nw = thunderLevel > 0.2f ? "thunder" : (rainLevel > 0.2f ? "rain" : "clear");
+                if (!nw.equals(this.worldWeather)) { this.worldWeather = nw; changed = true; }
+            }
+            if (changed) emitState();
+            return;
+        }
+        if (id == spec.id(spec.playS, "difficulty")) {
+            int diff = r.ubyte();
+            if (diff >= 0 && diff <= 3 && diff != this.worldDifficulty) {
+                this.worldDifficulty = diff;
+                emitState();
+            }
             return;
         }
         if (id == spec.id(spec.playS, "player_remove")) {
@@ -726,6 +993,7 @@ public final class McControllerClient {
         connState = "online";
         stage = "online";
         connectedAt = System.currentTimeMillis();
+        if (firstJoin) playEnteredAt = connectedAt;
         lastError = "";
         if (firstJoin) {
             pushTerminal("sys", "已连接服务器 " + config.host + ":" + config.port + " (" + serverVersion + ")");
@@ -777,6 +1045,8 @@ public final class McControllerClient {
                     .ubyte(0) // onGround=false / MovementFlags=0
                     .build());
         }
+        this.worldView.updateSelfPos(x, y, z, yaw, pitch);
+        this.selfVelY = 0.0;
     }
 
     private void handleFml1Payload(String channel, byte[] data, List<ServerPinger.ModInfo> mods) throws IOException {
@@ -798,7 +1068,7 @@ public final class McControllerClient {
                 emitState();
                 Set<String> chans = new HashSet<>(Arrays.asList("FML|HS", "FML", "FML|MP", "FORGE"));
                 chans.addAll(fml1ServerChannels);
-                String joined = String.join("\0", chans);
+                String joined = joinStrings("\0", chans);
                 writePacket(new Buf.Writer().varint(cpId).string("REGISTER").bytes(joined.getBytes(StandardCharsets.UTF_8)).build());
                 // ClientHello (1)
                 writePacket(new Buf.Writer().varint(cpId).string("FML|HS").ubyte(1).ubyte(proto).build());
@@ -851,9 +1121,13 @@ public final class McControllerClient {
             boolean updateHat = (flags & 0x80) != 0;
 
             int count = r.varint();
+            List<String> newlyJoined = null;
+            List<String[]> creativeAlerts = null;
             for (int i = 0; i < count; i++) {
                 String uuid = r.uuid().toString();
                 PlayerEntry p = players.get(uuid);
+                boolean existed = (p != null && p.username != null && !p.username.isEmpty());
+                int prevGm = existed ? p.gamemode : -1;
                 if (p == null) p = new PlayerEntry(uuid, "");
                 if (addPlayer) {
                     p.username = r.string();
@@ -880,18 +1154,42 @@ public final class McControllerClient {
                 }
                 if (updateOrder) r.varint();
                 if (updateHat) r.bool();
-                if (p.username != null && !p.username.isEmpty()) players.put(uuid, p);
+                if (p.username != null && !p.username.isEmpty()) {
+                    players.put(uuid, p);
+                    if (addPlayer && !existed) {
+                        if (newlyJoined == null) newlyJoined = new ArrayList<>();
+                        newlyJoined.add(p.username);
+                    }
+                    if (updateGm && p.gamemode == 1 && prevGm != 1) {
+                        if (creativeAlerts == null) creativeAlerts = new ArrayList<>();
+                        creativeAlerts.add(new String[]{p.username, existed ? "0" : "1"});
+                    }
+                    if (config.username != null && config.username.equalsIgnoreCase(p.username) && p.gamemode >= 0 && p.gamemode <= 3) {
+                        this.selfGamemode = p.gamemode;
+                    }
+                }
             }
             emitState();
+            if (newlyJoined != null) {
+                for (String joinedName : newlyJoined) maybeNotifyPlayerJoined(joinedName);
+            }
+            if (creativeAlerts != null) {
+                for (String[] item : creativeAlerts) maybeNotifyCreative(item[0], "1".equals(item[1]));
+            }
             return;
         }
 
         // Legacy (< 1.19.3)
         int action = r.varint();
         int count = r.varint();
+        List<String> newlyJoined = null;
+        List<String[]> creativeAlerts = null;
         for (int i = 0; i < count; i++) {
             String uuid = r.uuid().toString();
             if (action == 0) { // add_player
+                PlayerEntry prev = players.get(uuid);
+                boolean existed = prev != null;
+                int prevGm = existed ? prev.gamemode : -1;
                 String name = r.string();
                 int propCnt = r.varint();
                 for (int j = 0; j < propCnt; j++) {
@@ -914,10 +1212,31 @@ public final class McControllerClient {
                 p.ping = ping;
                 p.displayName = disp;
                 players.put(uuid, p);
+                if (!existed && name != null && !name.isEmpty()) {
+                    if (newlyJoined == null) newlyJoined = new ArrayList<>();
+                    newlyJoined.add(name);
+                }
+                if (gm == 1 && prevGm != 1 && name != null && !name.isEmpty()) {
+                    if (creativeAlerts == null) creativeAlerts = new ArrayList<>();
+                    creativeAlerts.add(new String[]{name, "1"});
+                }
+                if (config.username != null && config.username.equalsIgnoreCase(name) && gm >= 0 && gm <= 3) {
+                    this.selfGamemode = gm;
+                }
             } else if (action == 1) {
                 int gm = r.varint();
                 PlayerEntry p = players.get(uuid);
-                if (p != null) p.gamemode = gm;
+                if (p != null) {
+                    int prevGm = p.gamemode;
+                    p.gamemode = gm;
+                    if (gm == 1 && prevGm != 1 && p.username != null && !p.username.isEmpty()) {
+                        if (creativeAlerts == null) creativeAlerts = new ArrayList<>();
+                        creativeAlerts.add(new String[]{p.username, "0"});
+                    }
+                    if (config.username != null && config.username.equalsIgnoreCase(p.username) && gm >= 0 && gm <= 3) {
+                        this.selfGamemode = gm;
+                    }
+                }
             } else if (action == 2) {
                 int ping = r.varint();
                 PlayerEntry p = players.get(uuid);
@@ -931,6 +1250,42 @@ public final class McControllerClient {
             }
         }
         emitState();
+        if (newlyJoined != null) {
+            for (String joinedName : newlyJoined) maybeNotifyPlayerJoined(joinedName);
+        }
+        if (creativeAlerts != null) {
+            for (String[] item : creativeAlerts) maybeNotifyCreative(item[0], "1".equals(item[1]));
+        }
+    }
+
+    private void maybeNotifyCreative(String rawName, boolean onJoin) {
+        if (!"online".equals(connState)) return;
+        String clean = Buf.stripColor(rawName).trim();
+        if (clean.isEmpty() || clean.length() > 24 || clean.indexOf(' ') >= 0) return;
+        if (config.username != null && config.username.equalsIgnoreCase(clean)) return;
+        if (listener != null) listener.onPlayerCreative(clean, onJoin);
+    }
+
+    private void maybeNotifyPlayerJoined(String rawName) {
+        if (!"online".equals(connState)) return;
+        if (playEnteredAt <= 0 || (System.currentTimeMillis() - playEnteredAt) < joinNotifyGraceMs) return;
+        String clean = Buf.stripColor(rawName).trim();
+        if (clean.isEmpty() || clean.length() > 24 || clean.indexOf(' ') >= 0) return;
+        if (config.username != null && config.username.equalsIgnoreCase(clean)) return;
+        int onlineCount = players.size();
+        pushTerminal("sys", "玩家 " + clean + " 加入了游戏（当前在线 " + onlineCount + " 人）");
+        if (listener != null) listener.onPlayerJoined(clean, onlineCount);
+    }
+
+    private static String joinStrings(String delim, Iterable<String> items) {
+        StringBuilder sb = new StringBuilder();
+        boolean first = true;
+        for (String item : items) {
+            if (!first) sb.append(delim);
+            sb.append(item);
+            first = false;
+        }
+        return sb.toString();
     }
 
     private void handlePlayerChat(Buf.Reader r) {
@@ -1095,14 +1450,540 @@ public final class McControllerClient {
         terminalLog.clear();
     }
 
+    private void cancelSpectateFollow() {
+        ScheduledFuture<?> f = spectateFollowTask;
+        if (f != null) { f.cancel(false); spectateFollowTask = null; }
+    }
+
+    public void startSpectate(final String username) {
+        cancelSpectateFollow();
+        this.spectateTarget = username == null ? "" : username.trim();
+        this.worldView.resetTargetCache();
+        if (!"online".equals(connState) || this.spectateTarget.isEmpty()) return;
+        final boolean isSelf = config.username != null && config.username.equalsIgnoreCase(this.spectateTarget);
+        if (!isSelf) {
+            lastFollowTpMs = System.currentTimeMillis();
+            sendRawChat("/gamemode spectator", false);
+            scheduler.schedule(() -> {
+                if ("online".equals(connState) && username.equalsIgnoreCase(this.spectateTarget)) {
+                    sendRawChat("/tp @s " + this.spectateTarget, false);
+                }
+            }, 180, TimeUnit.MILLISECONDS);
+            scheduler.schedule(() -> {
+                if ("online".equals(connState) && username.equalsIgnoreCase(this.spectateTarget)) {
+                    sendSpectatePacketFor(this.spectateTarget);
+                }
+            }, 520, TimeUnit.MILLISECONDS);
+
+            // 持续巡检：目标玩家移动超过 14 格或超出视距时自动跟进传送，防止超过 32 格触发实体卸载导致画面回跳
+            spectateFollowTask = scheduler.scheduleWithFixedDelay(() -> {
+                String tgt = this.spectateTarget;
+                if (!"online".equals(connState) || tgt == null || tgt.isEmpty()) {
+                    cancelSpectateFollow();
+                    return;
+                }
+                long now = System.currentTimeMillis();
+                if (now - lastFollowTpMs < 1800L) return;
+                if (worldView.needsFollowTeleport(tgt, 14.0)) {
+                    lastFollowTpMs = now;
+                    sendRawChat("/tp @s " + tgt, false);
+                    scheduler.schedule(() -> {
+                        if ("online".equals(connState) && tgt.equalsIgnoreCase(this.spectateTarget)) {
+                            sendSpectatePacketFor(tgt);
+                        }
+                    }, 300, TimeUnit.MILLISECONDS);
+                }
+            }, 1200, 1000, TimeUnit.MILLISECONDS);
+        }
+    }
+
+    public void stopSpectate() {
+        cancelSpectateFollow();
+        this.spectateTarget = "";
+        this.worldView.resetTargetCache();
+        if ("online".equals(connState) && spec != null) {
+            int spId = spec.id(spec.playC, "spectate");
+            if (spId >= 0) {
+                try {
+                    writePacket(new Buf.Writer().varint(spId).uuid(Buf.offlineUuid(config.username)).build());
+                } catch (Exception ignored) {}
+            }
+        }
+    }
+
+    private void sendSpectatePacketFor(String targetName) {
+        if (spec == null) return;
+        int spId = spec.id(spec.playC, "spectate");
+        if (spId < 0) return;
+        for (PlayerEntry pe : players.values()) {
+            if (targetName.equalsIgnoreCase(pe.username)) {
+                try {
+                    writePacket(new Buf.Writer().varint(spId).uuid(UUID.fromString(pe.uuid)).build());
+                } catch (Exception ignored) {}
+                return;
+            }
+        }
+    }
+
+    public WorldViewStore getWorldViewStore() {
+        return worldView;
+    }
+
+    public String getWorldTimeSlot() {
+        return worldTimeSlot;
+    }
+
+    /** 轻量级纯 HUD 状态快照（原生 OpenGL 渲染模式专用，零网格/零 Base64 传输） */
+    public Map<String, Object> getPovHudSnapshot(int maxRenderChunks) {
+        double[] cam = new double[5];
+        boolean locked = worldView.getLiveCamera(spectateTarget, cam);
+        int[] cc = new int[1];
+        worldView.computeMeshVersion(spectateTarget, maxRenderChunks, cc);
+        Map<String, Object> snap = new LinkedHashMap<>();
+        snap.put("lockedEntity", locked);
+        snap.put("x", Math.round(cam[0] * 100.0) / 100.0);
+        snap.put("y", Math.round(cam[1] * 100.0) / 100.0);
+        snap.put("z", Math.round(cam[2] * 100.0) / 100.0);
+        snap.put("yaw", Math.round(cam[3] * 10.0) / 10.0);
+        snap.put("pitch", Math.round(cam[4] * 10.0) / 10.0);
+        snap.put("chunkCount", cc[0]);
+        snap.put("maxChunks", Math.max(1, Math.min(32, maxRenderChunks > 0 ? maxRenderChunks : WorldViewStore.DEFAULT_RENDER_CHUNKS)));
+        snap.put("health", selfHealth);
+        snap.put("food", selfFood);
+        snap.put("expLevel", selfExpLevel);
+        snap.put("expProgress", selfExpProgress);
+        snap.put("heldSlot", selfHeldSlot);
+        snap.put("gamemode", selfGamemode);
+        return snap;
+    }
+
+    public Map<String, Object> getPovSnapshot(long clientMeshVer, boolean forceMesh, int maxRenderChunks) {
+        Map<String, Object> snap = worldView.buildPovSnapshot(spectateTarget, clientMeshVer, forceMesh, maxRenderChunks);
+        snap.put("timeSlot", worldTimeSlot);
+        snap.put("controllingSelf", spectateTarget == null || spectateTarget.isEmpty() || (config.username != null && config.username.equalsIgnoreCase(spectateTarget)));
+        snap.put("health", selfHealth);
+        snap.put("food", selfFood);
+        snap.put("expLevel", selfExpLevel);
+        snap.put("expProgress", selfExpProgress);
+        snap.put("heldSlot", selfHeldSlot);
+        snap.put("gamemode", selfGamemode);
+        return snap;
+    }
+
+    public Map<String, Object> getPovSnapshot(long clientMeshVer, boolean forceMesh) {
+        return getPovSnapshot(clientMeshVer, forceMesh, WorldViewStore.DEFAULT_RENDER_CHUNKS);
+    }
+
+    /**
+     * 控制控制器角色在服务端世界移动与转头（20Hz 真实 MC 物理抛物线跳跃、自动跳跃、重力、碰撞与飞行）。
+     */
+    public void moveSelf(double forward, double strafe, boolean jump, boolean sneak, boolean sprint, boolean flying, boolean autoJump, float yawDelta, float pitchDelta) {
+        if (!"online".equals(connState) || spec == null) return;
+        double x = worldView.getSelfX();
+        double y = worldView.getSelfY();
+        double z = worldView.getSelfZ();
+        float yaw = worldView.getSelfYaw() + yawDelta;
+        float pitch = Math.max(-89f, Math.min(89f, worldView.getSelfPitch() + pitchDelta));
+
+        double speedScale = sprint ? 1.35 : (sneak && !flying ? 0.42 : 1.0);
+        double rad = yaw * Math.PI / 180.0;
+        double fwdX = -Math.sin(rad), fwdZ = Math.cos(rad);
+        double rightX = -Math.cos(rad), rightZ = -Math.sin(rad);
+        double dx = (fwdX * forward + rightX * strafe) * speedScale;
+        double dz = (fwdZ * forward + rightZ * strafe) * speedScale;
+
+        boolean canFly = (selfGamemode == 3) || (selfGamemode == 1 && flying);
+        double tryX = x + dx;
+        double tryZ = z + dz;
+        boolean hitHorizontal = false;
+        double nx = tryX;
+        double nz = tryZ;
+        if (selfGamemode != 3) {
+            if (worldView.isBodyBlocked(nx, y, z)) { nx = x; hitHorizontal = true; }
+            if (worldView.isBodyBlocked(nx, y, nz)) { nz = z; hitHorizontal = true; }
+        }
+        // 自动跳跃：任意角度/斜角/斜向移动撞到 1 格台阶，且目标位置抬高 1 格后完整碰撞箱无遮挡且头顶不顶头时自动起跳
+        boolean triggerAutoJump = false;
+        double moveDistSq = dx * dx + dz * dz;
+        if (autoJump && !canFly && !sneak && hitHorizontal && moveDistSq > 1e-4) {
+            double moveLen = Math.sqrt(moveDistSq);
+            double stepX = x + (dx / moveLen) * Math.max(moveLen, 0.35);
+            double stepZ = z + (dz / moveLen) * Math.max(moveLen, 0.35);
+            boolean clearAboveSelf = !worldView.isSolidAt(x, y + 2.1, z);
+            boolean clearStepBoth = !worldView.isBodyBlocked(stepX, y + 1.05, stepZ);
+            boolean clearStepX = (nx == x && Math.abs(dx) > 1e-4) && !worldView.isBodyBlocked(stepX, y + 1.05, z);
+            boolean clearStepZ = (nz == z && Math.abs(dz) > 1e-4) && !worldView.isBodyBlocked(x, y + 1.05, stepZ);
+            if (clearAboveSelf && (clearStepBoth || clearStepX || clearStepZ)) {
+                triggerAutoJump = true;
+            }
+        }
+        double ny = y;
+        boolean onGround = false;
+        if (canFly) {
+            selfVelY = 0.0;
+            if (jump) ny += 0.28;
+            if (sneak) ny -= 0.28;
+            if (selfGamemode != 3 && worldView.isBodyBlocked(nx, ny, nz)) ny = y;
+        } else {
+            boolean grounded = worldView.isGroundBelow(nx, y, nz);
+            if (grounded && selfVelY <= 0.0) {
+                selfVelY = 0.0;
+                onGround = true;
+                if (jump || triggerAutoJump) {
+                    selfVelY = 0.42;
+                    onGround = false;
+                }
+            }
+            if (!onGround) {
+                double nextY = y + selfVelY;
+                if (selfVelY > 0.0 && worldView.isSolidAt(nx, nextY + 1.8, nz)) {
+                    selfVelY = 0.0;
+                } else if (selfVelY <= 0.0 && worldView.isGroundBelow(nx, nextY, nz)) {
+                    ny = Math.floor(nextY - 0.06) + 1.0;
+                    selfVelY = 0.0;
+                    onGround = true;
+                } else {
+                    ny = nextY;
+                    selfVelY = Math.max(-1.2, (selfVelY - 0.08) * 0.98);
+                }
+            }
+        }
+        boolean changed = (Math.abs(nx - x) > 1e-4 || Math.abs(ny - y) > 1e-4 || Math.abs(nz - z) > 1e-4
+                || Math.abs(yawDelta) > 1e-3 || Math.abs(pitchDelta) > 1e-3 || !onGround);
+        worldView.updateSelfPos(nx, ny, nz, yaw, pitch);
+        if (!changed) return;
+        int plId = spec.id(spec.playC, "position_look");
+        if (plId >= 0) {
+            try {
+                writePacket(new Buf.Writer()
+                        .varint(plId)
+                        .writeDouble(nx).writeDouble(ny).writeDouble(nz)
+                        .writeFloat(yaw).writeFloat(pitch)
+                        .ubyte(onGround ? 1 : 0)
+                        .build());
+            } catch (Exception ignored) {}
+        }
+    }
+
+    public void selectHotbarSlot(int slot) {
+        if (slot < 0 || slot > 8) return;
+        this.selfHeldSlot = slot;
+        if ("online".equals(connState) && spec != null) {
+            int id = spec.id(spec.playC, "held_item_slot");
+            if (id >= 0) {
+                try { writePacket(new Buf.Writer().varint(id).ushort(slot).build()); } catch (Exception ignored) {}
+            }
+        }
+        emitState();
+    }
+
+    private long encodeBlockPos(int x, int y, int z) {
+        if (spec != null && spec.protocol <= 404) {
+            return (((long) x & 0x3FFFFFFL) << 38) | (((long) y & 0xFFFL) << 26) | ((long) z & 0x3FFFFFFL);
+        }
+        return (((long) x & 0x3FFFFFFL) << 38) | (((long) z & 0x3FFFFFFL) << 12) | ((long) y & 0xFFFL);
+    }
+
+    private void sendArmSwing() throws IOException {
+        int swingId = spec.id(spec.playC, "arm_animation");
+        if (swingId >= 0) writePacket(new Buf.Writer().varint(swingId).varint(0).build());
+    }
+
+    private void sendBlockDig(int status, int bx, int by, int bz, int face) throws IOException {
+        int digId = spec.id(spec.playC, "block_dig");
+        if (digId < 0) return;
+        Buf.Writer w = new Buf.Writer()
+                .varint(digId)
+                .varint(status)
+                .writeLong(encodeBlockPos(bx, by, bz))
+                .ubyte(face);
+        if (spec.protocol >= 759) w.varint(actionSeq++);
+        writePacket(w.build());
+    }
+
+    /**
+     * 基岩版点哪放哪/长按哪挖哪统一入口（按触控点反投影 3D 射线 (rx, ry, rz) 检测）：
+     * mode=0: 短按屏幕（射线命中实体 -> 攻击；命中方块 -> block_place 放置方块/交互；命中空气 -> use_item）
+     * mode=1: 长按开始（命中生物/玩家 -> use_entity 攻击；命中方块 -> block_dig 开始挖掘）
+     * mode=2: 长按持续（持续挥手并提交 block_dig 完成挖掘）
+     * mode=3: 松手结束挖掘
+     */
+    public void performBedrockRayAction(int mode, double rx, double ry, double rz) {
+        if (!"online".equals(connState) || spec == null) return;
+        boolean hasRay = (rx * rx + ry * ry + rz * rz) > 1e-6;
+        try {
+            if (mode == 0) {
+                sendArmSwing();
+                int entId = hasRay ? worldView.raycastEntityRay(rx, ry, rz, 3.8) : worldView.raycastEntity(3.8);
+                int ueId = spec.id(spec.playC, "use_entity");
+                if (entId >= 0 && ueId >= 0) {
+                    // 基岩版短按点击生物/玩家直接攻击
+                    Buf.Writer w = new Buf.Writer().varint(ueId).varint(entId).varint(1);
+                    if (spec.protocol >= 735) w.bool(false);
+                    writePacket(w.build());
+                    return;
+                }
+                int[] hit = hasRay ? worldView.raycastBlockRay(rx, ry, rz, 5.2) : worldView.raycastBlock(5.2);
+                int bpId = spec.id(spec.playC, "block_place");
+                if (hit != null && bpId >= 0) {
+                    Buf.Writer w = new Buf.Writer().varint(bpId);
+                    if (spec.protocol <= 404) {
+                        w.writeLong(encodeBlockPos(hit[0], hit[1], hit[2]))
+                                .varint(hit[3]).varint(0)
+                                .writeFloat(0.5f).writeFloat(0.5f).writeFloat(0.5f);
+                    } else {
+                        w.varint(0)
+                                .writeLong(encodeBlockPos(hit[0], hit[1], hit[2]))
+                                .varint(hit[3])
+                                .writeFloat(0.5f).writeFloat(0.5f).writeFloat(0.5f)
+                                .bool(false);
+                        if (spec.protocol >= 768) w.bool(false);
+                        if (spec.protocol >= 759) w.varint(actionSeq++);
+                    }
+                    writePacket(w.build());
+                } else {
+                    int useId = spec.id(spec.playC, "use_item");
+                    if (useId >= 0) {
+                        Buf.Writer w = new Buf.Writer().varint(useId).varint(0);
+                        if (spec.protocol >= 759) w.varint(actionSeq++);
+                        if (spec.protocol >= 767) w.writeFloat(worldView.getSelfYaw()).writeFloat(worldView.getSelfPitch());
+                        writePacket(w.build());
+                    }
+                }
+            } else if (mode == 1) {
+                sendArmSwing();
+                int entId = hasRay ? worldView.raycastEntityRay(rx, ry, rz, 3.8) : worldView.raycastEntity(3.8);
+                int ueId = spec.id(spec.playC, "use_entity");
+                if (entId >= 0 && ueId >= 0) {
+                    Buf.Writer w = new Buf.Writer().varint(ueId).varint(entId).varint(1);
+                    if (spec.protocol >= 735) w.bool(false);
+                    writePacket(w.build());
+                    activeDigBlock = null;
+                    return;
+                }
+                int[] hit = hasRay ? worldView.raycastBlockRay(rx, ry, rz, 5.2) : worldView.raycastBlock(5.2);
+                if (hit != null) {
+                    activeDigBlock = hit;
+                    sendBlockDig(0, hit[0], hit[1], hit[2], hit[3]);
+                }
+            } else if (mode == 2) {
+                sendArmSwing();
+                int entId = hasRay ? worldView.raycastEntityRay(rx, ry, rz, 3.8) : worldView.raycastEntity(3.8);
+                int ueId = spec.id(spec.playC, "use_entity");
+                if (entId >= 0 && ueId >= 0) {
+                    Buf.Writer w = new Buf.Writer().varint(ueId).varint(entId).varint(1);
+                    if (spec.protocol >= 735) w.bool(false);
+                    writePacket(w.build());
+                    return;
+                }
+                int[] hit = hasRay ? worldView.raycastBlockRay(rx, ry, rz, 5.2) : worldView.raycastBlock(5.2);
+                if (hit != null) {
+                    if (activeDigBlock == null || activeDigBlock[0] != hit[0] || activeDigBlock[1] != hit[1] || activeDigBlock[2] != hit[2]) {
+                        activeDigBlock = hit;
+                        sendBlockDig(0, hit[0], hit[1], hit[2], hit[3]);
+                    } else {
+                        sendBlockDig(2, hit[0], hit[1], hit[2], hit[3]);
+                    }
+                }
+            } else if (mode == 3) {
+                int[] cur = activeDigBlock;
+                activeDigBlock = null;
+                if (cur != null) {
+                    sendBlockDig(2, cur[0], cur[1], cur[2], cur[3]);
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    public void performBedrockAction(int mode) {
+        performBedrockRayAction(mode, 0, 0, 0);
+    }
+
+    public void performAction(boolean useItem) {
+        performBedrockAction(useItem ? 0 : 1);
+    }
+
+    public void quickMoveInventorySlot(int slotIdx) {
+        if (!"online".equals(connState) || spec == null || slotIdx < 0 || slotIdx >= invSlots.length) return;
+        int wcId = spec.id(spec.playC, "window_click");
+        if (wcId < 0) return;
+        try {
+            Buf.Writer w = new Buf.Writer().varint(wcId).ubyte(0);
+            if (spec.protocol >= 755) w.varint(invStateId);
+            w.ushort(slotIdx).ubyte(0).ubyte(1); // Shift-Click (quick move)
+            if (spec.protocol < 755) w.ushort(1); // actionNumber
+            if (spec.protocol >= 755) w.varint(0); // changedSlots = 0
+            if (spec.protocol <= 340) w.ushort(0xFFFF);
+            else if (spec.protocol < 766) w.bool(false);
+            else w.varint(0);
+            writePacket(w.build());
+        } catch (Exception ignored) {}
+    }
+
+    /** 创造模式发物品或清空槽位（set_creative_slot，支持 1.8 ~ 1.21.11） */
+    public boolean setCreativeSlot(int slotIdx, int itemId, int count) {
+        if (!"online".equals(connState) || spec == null || slotIdx < 0 || slotIdx >= invSlots.length) return false;
+        int id = spec.id(spec.playC, "set_creative_slot");
+        if (id < 0) return false;
+        try {
+            Buf.Writer w = new Buf.Writer().varint(id).ushort(slotIdx);
+            boolean empty = (itemId < 0 || count <= 0);
+            int clampedCount = Math.max(1, Math.min(64, count));
+            if (spec.protocol <= 340) {
+                if (empty) {
+                    w.ushort(0xFFFF);
+                } else {
+                    w.ushort(itemId).ubyte(clampedCount).ushort(0).ubyte(0);
+                }
+            } else if (spec.protocol < 766) {
+                if (empty) {
+                    w.bool(false);
+                } else {
+                    w.bool(true).varint(itemId).ubyte(clampedCount).ubyte(0);
+                }
+            } else {
+                if (empty) {
+                    w.varint(0);
+                } else {
+                    w.varint(clampedCount).varint(itemId).varint(0).varint(0);
+                }
+            }
+            writePacket(w.build());
+            if (empty) {
+                invSlots[slotIdx] = null;
+            } else {
+                ProtocolMap.Spec.ItemMeta meta = spec.resolveItem(itemId);
+                invSlots[slotIdx] = new InvSlot(itemId, clampedCount, meta != null ? meta.icon : 22, meta != null ? meta.name : ("#" + itemId));
+            }
+            emitState();
+            return true;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    public List<Map<String, Object>> getCreativeCatalog() {
+        List<Map<String, Object>> list = new ArrayList<>();
+        ProtocolMap.Spec sp = this.spec;
+        if (sp == null) return list;
+        List<ProtocolMap.Spec.ItemMeta> items = new ArrayList<>(sp.items.values());
+        Collections.sort(items, (a, b) -> Integer.compare(a.id, b.id));
+        for (ProtocolMap.Spec.ItemMeta im : items) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("id", im.id);
+            m.put("icon", im.icon);
+            m.put("name", im.name);
+            m.put("cat", im.cat);
+            list.add(m);
+        }
+        return list;
+    }
+
+    private void handleWindowItems(Buf.Reader r) {
+        try {
+            int wid = r.ubyte();
+            if (wid != 0) return;
+            if (spec.protocol >= 755) invStateId = r.varint();
+            int count = spec.protocol >= 755 ? r.varint() : r.sshort();
+            for (int i = 0; i < count; i++) {
+                InvSlot sl = readSlotSafe(r);
+                if (i < invSlots.length) invSlots[i] = sl;
+            }
+            emitState();
+        } catch (Throwable ignored) {}
+    }
+
+    private void handleSetSlot(Buf.Reader r) {
+        try {
+            int wid = r.sbyte();
+            if (wid != 0) return;
+            if (spec.protocol >= 755) invStateId = r.varint();
+            int slot = r.sshort();
+            InvSlot sl = readSlotSafe(r);
+            if (slot >= 0 && slot < invSlots.length) {
+                invSlots[slot] = sl;
+                emitState();
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private InvSlot readSlotSafe(Buf.Reader r) {
+        if (spec.protocol <= 340) {
+            int id = r.sshort();
+            if (id < 0) return null;
+            int cnt = r.ubyte();
+            r.sshort(); // damage
+            if (r.remaining() > 0 && r.ubyte() != 0) {
+                throw new IllegalStateException("skip slot nbt");
+            }
+            ProtocolMap.Spec.ItemMeta meta = spec.resolveItem(id);
+            return new InvSlot(id, cnt, meta != null ? meta.icon : 22, meta != null ? meta.name : ("#" + id));
+        }
+        if (spec.protocol < 766) {
+            if (!r.bool()) return null;
+            int id = r.varint();
+            int cnt = r.ubyte();
+            if (spec.protocol >= 764) r.readAnonymousNbt();
+            else r.skipNamedNbt();
+            ProtocolMap.Spec.ItemMeta meta = spec.resolveItem(id);
+            return new InvSlot(id, cnt, meta != null ? meta.icon : 22, meta != null ? meta.name : ("#" + id));
+        }
+        // 1.20.5+
+        int cnt = r.varint();
+        if (cnt <= 0) return null;
+        int id = r.varint();
+        int addCnt = r.varint();
+        int remCnt = r.varint();
+        if (addCnt > 0 || remCnt > 0) throw new IllegalStateException("skip 1.20.5+ components");
+        ProtocolMap.Spec.ItemMeta meta = spec.resolveItem(id);
+        return new InvSlot(id, cnt, meta != null ? meta.icon : 22, meta != null ? meta.name : ("#" + id));
+    }
+
+    public boolean deleteTerminalEntry(String id) {
+        if (id == null || id.isEmpty()) return false;
+        synchronized (terminalLog) {
+            for (int i = 0; i < terminalLog.size(); i++) {
+                if (id.equals(terminalLog.get(i).get("id"))) {
+                    terminalLog.remove(i);
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    public void loadTerminalHistory(List<Map<String, Object>> history) {
+        if (history == null || history.isEmpty()) return;
+        synchronized (terminalLog) {
+            terminalLog.clear();
+            int start = Math.max(0, history.size() - 400);
+            for (int i = start; i < history.size(); i++) {
+                terminalLog.add(history.get(i));
+            }
+        }
+    }
+
+    public List<Map<String, Object>> getTerminalLogCopy() {
+        synchronized (terminalLog) {
+            return new ArrayList<>(terminalLog);
+        }
+    }
+
+    public void pushSystemNote(String text) {
+        pushTerminal("sys", text);
+    }
+
     private void pushTerminal(String kind, String text) {
         Map<String, Object> entry = new LinkedHashMap<>();
-        entry.put("ts", new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date()));
+        Date now = new Date();
+        entry.put("id", now.getTime() + "_" + terminalSeq.getAndIncrement());
+        entry.put("date", new SimpleDateFormat("MM-dd", Locale.US).format(now));
+        entry.put("ts", new SimpleDateFormat("HH:mm:ss", Locale.US).format(now));
         entry.put("kind", kind);
         entry.put("text", text);
         synchronized (terminalLog) {
             terminalLog.add(entry);
-            if (terminalLog.size() > 250) terminalLog.remove(0);
+            if (terminalLog.size() > 400) terminalLog.remove(0);
         }
         if (listener != null) listener.onTerminalLine(entry);
     }
@@ -1121,6 +2002,10 @@ public final class McControllerClient {
         m.put("username", config.username);
         m.put("hasAuthme", config.authmePassword != null && !config.authmePassword.trim().isEmpty());
         m.put("opLevel", opLevel);
+        m.put("worldTimeSlot", worldTimeSlot);
+        m.put("worldWeather", worldWeather);
+        m.put("selfGamemode", selfGamemode);
+        m.put("worldDifficulty", worldDifficulty);
         m.put("connectedAt", connectedAt);
         m.put("version", serverVersion);
         m.put("loader", serverLoader);
@@ -1131,7 +2016,7 @@ public final class McControllerClient {
         m.put("maxPlayers", serverMaxPlayers);
 
         List<PlayerEntry> plist = new ArrayList<>(players.values());
-        plist.sort((a, b) -> a.username.compareToIgnoreCase(b.username));
+        Collections.sort(plist, (a, b) -> a.username.compareToIgnoreCase(b.username));
         List<Map<String, Object>> pMaps = new ArrayList<>();
         for (PlayerEntry pe : plist) pMaps.add(pe.toMap(config.username));
         // 若未连接且有 Ping 采样，则展示采样玩家
@@ -1149,6 +2034,14 @@ public final class McControllerClient {
             }
         }
         m.put("onlinePlayers", "online".equals(connState) ? players.size() : (lastPing != null ? lastPing.onlinePlayers : 0));
+        m.put("health", selfHealth);
+        m.put("food", selfFood);
+        m.put("expLevel", selfExpLevel);
+        m.put("expProgress", selfExpProgress);
+        m.put("heldSlot", selfHeldSlot);
+        List<Map<String, Object>> invList = new ArrayList<>(invSlots.length);
+        for (InvSlot sl : invSlots) invList.add(sl != null ? sl.toMap() : null);
+        m.put("inventory", invList);
         m.put("players", pMaps);
         synchronized (terminalLog) {
             m.put("terminal", new ArrayList<>(terminalLog));
